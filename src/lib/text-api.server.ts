@@ -202,13 +202,15 @@ async function detectWithGemini(geminiKey: string, text: string): Promise<{ ai: 
     "You are an expert forensic AI text detector. Analyze the submitted text for LLM fingerprints vs authentic human writing.",
 "Look closely at: (1) sentence-length burstiness and rhythmic variety, (2) presence of robotic AI buzzwords (transformative, rapidly emerging, delve, tapestry, foster, leverage, crucial, moreover, furthermore), (3) natural contractions, colloquialisms, and uneven human phrasing.",
 "Score from 0 to 100 where 0 = clearly human-written and 100 = clearly raw LLM output.",
-"Respond ONLY with valid JSON in this exact format: {"aiScore": number, "summary": "short 1-sentence reason"}",
+"Respond ONLY with valid JSON with keys aiScore (0-100) and summary (short 1-sentence reason).",
 ].join("\n");
 const res = await callGemini("gemini-3-flash-preview", geminiKey, judgePrompt, text, 0.1);
 if (!res.text) return null;
 try {
-const cleaned = res.text.replace(/^json\s*/i, "").replace(/\s*$/i, "").trim();
-const parsed = aiJudgeSchema.parse(JSON.parse(cleaned));
+const start = res.text.indexOf("{");
+const end = res.text.lastIndexOf("}");
+if (start === -1 || end === -1 || end <= start) return null;
+const parsed = aiJudgeSchema.parse(JSON.parse(res.text.slice(start, end + 1)));
 return { ai: Math.round(parsed.aiScore), summary: parsed.summary };
 } catch {
 return null;
