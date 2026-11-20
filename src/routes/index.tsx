@@ -295,45 +295,13 @@ function Index() {
       <Aurora />
       <Aurora bottom />
       <div className="page-container">
-        <header
-          style={{
-            position: "relative",
-            zIndex: 40,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            width: "100%",
-            marginBottom: "2rem",
-            padding: "0.65rem 1.15rem",
-            borderRadius: "9999px",
-            border: "1px solid rgba(168, 85, 247, 0.25)",
-            backgroundColor: "rgba(17, 11, 34, 0.85)",
-            backdropFilter: "blur(16px)",
-          }}
-          aria-label="Main navigation"
-        >
-          <a
-            href="#home"
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: "0.75rem",
-              textDecoration: "none",
-            }}
-            aria-label="tandext home"
-          >
+        <nav className="navbar" aria-label="Main navigation">
+          <a href="#home" className="logo-wrap" aria-label="tandext home">
             <WingLogo />
-            <span
-              style={{
-                display: "inline-block",
-                width: "1px",
-                height: "22px",
-                backgroundColor: "rgba(255, 255, 255, 0.15)",
-              }}
-            />
+            <span className="logo-divider" />
           </a>
 
-          <div className="hidden md:flex items-center gap-2">
+          <div className="nav-links">
             {navItems.map(({ label, icon: Icon, action }) => (
               <Button
                 key={label}
@@ -347,7 +315,7 @@ function Index() {
             ))}
           </div>
 
-          <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+          <div className="nav-right">
             {userEmail ? (
               <Button
                 variant="pill"
@@ -378,7 +346,7 @@ function Index() {
             <Button
               variant="ghost"
               size="icon"
-              className="md:hidden text-white"
+              className="mobile-toggle"
               aria-label={menu ? "Close menu" : "Open menu"}
               aria-expanded={menu}
               onClick={() => setMenu(!menu)}
@@ -388,36 +356,16 @@ function Index() {
           </div>
 
           {menu && (
-            <div
-              style={{
-                position: "absolute",
-                top: "calc(100% + 0.5rem)",
-                left: 0,
-                right: 0,
-                zIndex: 50,
-                display: "flex",
-                flexDirection: "column",
-                gap: "0.25rem",
-                padding: "0.75rem",
-                borderRadius: "1rem",
-                border: "1px solid rgba(168, 85, 247, 0.3)",
-                backgroundColor: "#110b22",
-              }}
-            >
+            <div className="mobile-menu">
               {navItems.map(({ label, icon: Icon, action }) => (
-                <Button
-                  key={label}
-                  variant="nav"
-                  className="w-full justify-start"
-                  onClick={action}
-                >
+                <Button key={label} variant="nav" onClick={action}>
                   <Icon />
                   {label}
                 </Button>
               ))}
             </div>
           )}
-        </header>
+        </nav>
 
         <section className="hero">
           <div className="hero-copy">
@@ -499,9 +447,7 @@ function Index() {
             </div>
           )}
 
-          <div
-            className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] gap-4 items-stretch"
-          >
+          <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] gap-4 items-stretch">
             <div
               className={`input-panel h-full transition-shadow duration-300 ${
                 highlightInput
