@@ -31,7 +31,10 @@ export async function handleHumanize(request: Request, key: string | undefined):
 }
 
 async function callGemini(model: string, apiKey: string, systemPrompt: string, userText: string): Promise<{ text?: string; error?: string }> {
-  const response = await fetch(`https://googleapis.com{model}:generateContent?key=${encodeURIComponent(apiKey)}`, {
+  const endpoint = new URL("https://googleapis.com" + model + ":generateContent");
+  endpoint.searchParams.set("key", apiKey);
+
+  const response = await fetch(endpoint.toString(), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     signal: AbortSignal.timeout(35000),
@@ -139,4 +142,3 @@ async function detect(request: Request, token: string | undefined): Promise<Resp
     return json({ ...local, ai, human: 100 - ai, source: "Hugging Face · RoBERTa" });
   } catch { return json({ ...local, source: "Local estimate · remote detector unavailable" }); }
 }
-
