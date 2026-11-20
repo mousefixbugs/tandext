@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowRight,
   BookOpen,
@@ -150,6 +150,13 @@ const faqs = [
   },
 ];
 
+function unlockScroll() {
+  if (typeof document === "undefined") return;
+  document.documentElement.style.overflowY = "auto";
+  document.body.style.overflowY = "auto";
+  document.body.style.pointerEvents = "auto";
+}
+
 function Index() {
   const [tool, setTool] = useState<"detect" | "humanize">("detect");
   const [text, setText] = useState("");
@@ -173,45 +180,43 @@ function Index() {
   const fileInput = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
-  function unlockBodyScroll() {
-    document.body.style.overflow = "";
-    document.body.style.pointerEvents = "";
-    document.documentElement.style.overflow = "";
-  }
-
-  function closeDialog() {
-    setDialog(null);
-    window.setTimeout(unlockBodyScroll, 0);
-    window.setTimeout(unlockBodyScroll, 250);
-  }
+  useEffect(() => {
+    if (!dialog) {
+      const id = window.setTimeout(unlockScroll, 60);
+      return () => window.clearTimeout(id);
+    }
+  }, [dialog]);
 
   function openWorkspace() {
-    closeDialog();
+    setDialog(null);
     setMenu(false);
+    unlockScroll();
     setHighlightInput(true);
     window.setTimeout(() => {
-      unlockBodyScroll();
-      document
-        .getElementById("workspace")
-        ?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      unlockScroll();
+      const el = document.getElementById("workspace");
+      if (el) {
+        const y = el.getBoundingClientRect().top + window.scrollY - 96;
+        window.scrollTo({ top: Math.max(0, y), behavior: "smooth" });
+      }
       textareaRef.current?.focus({ preventScroll: true });
-    }, 180);
-    window.setTimeout(() => setHighlightInput(false), 1400);
+    }, 80);
+    window.setTimeout(() => setHighlightInput(false), 1200);
   }
 
-  function scrollTo(id: string) {
-    closeDialog();
+  function scrollToSection(id: string) {
+    setDialog(null);
     setMenu(false);
-    window.setTimeout(() => {
-      unlockBodyScroll();
-      if (id === "home") {
-        window.scrollTo({ top: 0, behavior: "smooth" });
-      } else {
-        document
-          .getElementById(id)
-          ?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-      }
-    }, 80);
+    unlockScroll();
+    if (id === "home") {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
+    const el = document.getElementById(id);
+    if (el) {
+      const y = el.getBoundingClientRect().top + window.scrollY - 96;
+      window.scrollTo({ top: Math.max(0, y), behavior: "smooth" });
+    }
   }
 
   function changeTool(next: "detect" | "humanize") {
@@ -289,12 +294,16 @@ function Index() {
     setUserEmail(authEmail.trim());
     setAuthNotice("");
     setAuthPassword("");
-    closeDialog();
+    setDialog(null);
   }
 
   const navItems = [
-    { label: "Home", icon: Home, action: () => scrollTo("home") },
-    { label: "Features", icon: Star, action: () => scrollTo("features") },
+    { label: "Home", icon: Home, action: () => scrollToSection("home") },
+    {
+      label: "Features",
+      icon: Star,
+      action: () => scrollToSection("features"),
+    },
     {
       label: "About",
       icon: Info,
@@ -314,14 +323,14 @@ function Index() {
   ];
 
   return (
-    <main className="site" id="home" style={{ overflowY: "auto" }}>
+    <main className="site" id="home" style={{ overflow: "visible" }}>
       <Aurora />
       <Aurora bottom />
       <div className="page-container">
         <nav
           className="navbar"
           aria-label="Main navigation"
-          style={{ position: "sticky", top: 16, zIndex: 40 }}
+          style={{ position: "sticky", top: "16px", zIndex: 40 }}
         >
           <a
             href="#home"
@@ -329,7 +338,7 @@ function Index() {
             aria-label="tandext home"
             onClick={(e) => {
               e.preventDefault();
-              scrollTo("home");
+              scrollToSection("home");
             }}
           >
             <WingLogo />
@@ -421,7 +430,6 @@ function Index() {
               <Button
                 variant="pill"
                 onClick={() => {
-                  setMenu(false);
                   setDialog("learn");
                 }}
               >
@@ -484,11 +492,15 @@ function Index() {
 
           <div className="editor-grid">
             <div
-              className={`input-panel ${
+              className="input-panel"
+              style={
                 highlightInput
-                  ? "ring-2 ring-purple-400 shadow-[0_0_24px_rgba(168,85,247,0.45)]"
-                  : ""
-              }`}
+                  ? {
+                      borderColor: "var(--primary)",
+                      boxShadow: "0 0 22px rgba(168, 85, 247, 0.45)",
+                    }
+                  : undefined
+              }
             >
               <textarea
                 ref={textareaRef}
@@ -552,7 +564,7 @@ function Index() {
                     <span>{result.verdict}</span>
                     <strong>{result.ai}% AI</strong>
                   </div>
-                  <div className="score-bar">
+                  <div className="score-bar" aria-hidden="true">
                     <div
                       className="score-ai"
                       style={{ width: `${result.ai}%` }}
@@ -624,14 +636,15 @@ function Index() {
         <footer className="footer">
           <p>
             <strong>tandext</strong>
-            <em>• Write Human. Stay Original.</em>
+            {"•"}
+            <em>Write Human. Stay Original.</em>
           </p>
         </footer>
       </div>
 
       <Dialog
         open={dialog === "signin"}
-        onOpenChange={(open) => !open && closeDialog()}
+        onOpenChange={(open) => !open && setDialog(null)}
       >
         <DialogContent className="border-purple-500/30 bg-[#120c24] text-white sm:max-w-md">
           <DialogHeader>
@@ -647,9 +660,10 @@ function Index() {
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleAuthSubmit} className="space-y-4">
-            <label className="field-label">
+            <label className="field-label" htmlFor="auth-email">
               Email
               <input
+                id="auth-email"
                 type="email"
                 required
                 placeholder="you@example.com"
@@ -658,9 +672,10 @@ function Index() {
                 className="modal-input"
               />
             </label>
-            <label className="field-label">
+            <label className="field-label" htmlFor="auth-password">
               Password
               <input
+                id="auth-password"
                 type="password"
                 required
                 placeholder="••••••••"
@@ -681,7 +696,7 @@ function Index() {
                   Don&apos;t have an account?{" "}
                   <button
                     type="button"
-                    className="text-purple-400 underline"
+                    className="text-purple-400 underline hover:text-purple-300"
                     onClick={() => {
                       setAuthMode("signup");
                       setAuthNotice("");
@@ -695,7 +710,7 @@ function Index() {
                   Already have an account?{" "}
                   <button
                     type="button"
-                    className="text-purple-400 underline"
+                    className="text-purple-400 underline hover:text-purple-300"
                     onClick={() => {
                       setAuthMode("signin");
                       setAuthNotice("");
@@ -712,7 +727,7 @@ function Index() {
 
       <Dialog
         open={dialog === "learn"}
-        onOpenChange={(open) => !open && closeDialog()}
+        onOpenChange={(open) => !open && setDialog(null)}
       >
         <DialogContent className="border-purple-500/30 bg-[#120c24] text-white sm:max-w-lg">
           <DialogHeader>
@@ -748,7 +763,7 @@ function Index() {
 
       <Dialog
         open={dialog === "about"}
-        onOpenChange={(open) => !open && closeDialog()}
+        onOpenChange={(open) => !open && setDialog(null)}
       >
         <DialogContent className="border-purple-500/30 bg-[#120c24] text-white sm:max-w-md">
           <DialogHeader>
@@ -773,7 +788,7 @@ function Index() {
 
       <Dialog
         open={dialog === "faq"}
-        onOpenChange={(open) => !open && closeDialog()}
+        onOpenChange={(open) => !open && setDialog(null)}
       >
         <DialogContent className="border-purple-500/30 bg-[#120c24] text-white sm:max-w-lg">
           <DialogHeader>
