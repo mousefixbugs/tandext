@@ -295,20 +295,45 @@ function Index() {
       <Aurora />
       <Aurora bottom />
       <div className="page-container">
-        <nav
-          className="navbar relative z-40 mb-6 flex items-center justify-between rounded-2xl border border-purple-500/25 bg-[#110b22]/85 px-4 py-2.5 backdrop-blur-md"
+        <header
+          style={{
+            position: "relative",
+            zIndex: 40,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            width: "100%",
+            marginBottom: "2rem",
+            padding: "0.65rem 1.15rem",
+            borderRadius: "9999px",
+            border: "1px solid rgba(168, 85, 247, 0.25)",
+            backgroundColor: "rgba(17, 11, 34, 0.85)",
+            backdropFilter: "blur(16px)",
+          }}
           aria-label="Main navigation"
         >
           <a
             href="#home"
-            className="logo-wrap flex items-center gap-3"
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "0.75rem",
+              textDecoration: "none",
+            }}
             aria-label="tandext home"
           >
             <WingLogo />
-            <span className="logo-divider h-5 w-px bg-white/15" />
+            <span
+              style={{
+                display: "inline-block",
+                width: "1px",
+                height: "22px",
+                backgroundColor: "rgba(255, 255, 255, 0.15)",
+              }}
+            />
           </a>
 
-          <div className="nav-links hidden md:flex items-center gap-1.5">
+          <div className="hidden md:flex items-center gap-2">
             {navItems.map(({ label, icon: Icon, action }) => (
               <Button
                 key={label}
@@ -322,7 +347,7 @@ function Index() {
             ))}
           </div>
 
-          <div className="nav-right flex items-center gap-2">
+          <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
             {userEmail ? (
               <Button
                 variant="pill"
@@ -353,7 +378,7 @@ function Index() {
             <Button
               variant="ghost"
               size="icon"
-              className="mobile-toggle md:hidden"
+              className="md:hidden text-white"
               aria-label={menu ? "Close menu" : "Open menu"}
               aria-expanded={menu}
               onClick={() => setMenu(!menu)}
@@ -363,16 +388,36 @@ function Index() {
           </div>
 
           {menu && (
-            <div className="mobile-menu absolute left-0 right-0 top-full mt-2 flex flex-col gap-1 rounded-2xl border border-purple-500/25 bg-[#110b22]/95 p-3 backdrop-blur-md md:hidden">
+            <div
+              style={{
+                position: "absolute",
+                top: "calc(100% + 0.5rem)",
+                left: 0,
+                right: 0,
+                zIndex: 50,
+                display: "flex",
+                flexDirection: "column",
+                gap: "0.25rem",
+                padding: "0.75rem",
+                borderRadius: "1rem",
+                border: "1px solid rgba(168, 85, 247, 0.3)",
+                backgroundColor: "#110b22",
+              }}
+            >
               {navItems.map(({ label, icon: Icon, action }) => (
-                <Button key={label} variant="nav" onClick={action}>
+                <Button
+                  key={label}
+                  variant="nav"
+                  className="w-full justify-start"
+                  onClick={action}
+                >
                   <Icon />
                   {label}
                 </Button>
               ))}
             </div>
           )}
-        </nav>
+        </header>
 
         <section className="hero">
           <div className="hero-copy">
