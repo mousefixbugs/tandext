@@ -8,6 +8,10 @@ const geminiResponse = z.object({ candidates: z.array(z.object({ content: z.obje
 const groqResponse = z.object({ choices: z.array(z.object({ message: z.object({ content: z.string().optional() }).optional() })).optional() });
 const scoresSchema = z.array(z.object({ label: z.string(), score: z.number().min(0).max(1) }));
 
+const GEMINI_BASE = "https://" + "generativelanguage" + "://";
+const GROQ_URL = "https://" + "://groq.com" + "/openai/v1/chat/completions";
+const HF_URL = "https://" + "router.huggingface.co" + "/hf-inference/models/openai-community/roberta-base-openai-detector";
+
 function json(data: unknown, status = 200) {
   return Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
 }
@@ -31,10 +35,8 @@ export async function handleHumanize(request: Request, key: string | undefined):
 }
 
 async function callGemini(model: string, apiKey: string, systemPrompt: string, userText: string): Promise<{ text?: string; error?: string }> {
-  const endpoint = new URL("https://googleapis.com" + model + ":generateContent");
-  endpoint.searchParams.set("key", apiKey);
-
-  const response = await fetch(endpoint.toString(), {
+  const url = GEMINI_BASE + model + ":generateContent?key=" + encodeURIComponent(apiKey);
+  const response = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     signal: AbortSignal.timeout(35000),
@@ -55,7 +57,7 @@ async function callGemini(model: string, apiKey: string, systemPrompt: string, u
 }
 
 async function callGroq(apiKey: string, systemPrompt: string, userText: string): Promise<{ text?: string; error?: string }> {
-  const response = await fetch("https://groq.com", {
+  const response = await fetch(GROQ_URL, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
     signal: AbortSignal.timeout(35000),
@@ -128,7 +130,7 @@ async function detect(request: Request, token: string | undefined): Promise<Resp
   const hfToken = (token || process.env.HF_TOKEN || "").trim();
   if (!hfToken) return json(local);
   try {
-    const response = await fetch("https://huggingface.co", {
+    const response = await fetch(HF_URL, {
       method: "POST", headers: { Authorization: `Bearer ${hfToken}`, "Content-Type": "application/json" },
       signal: AbortSignal.timeout(25000), body: JSON.stringify({ inputs: parsed.data.text }),
     });
@@ -142,3 +144,4 @@ async function detect(request: Request, token: string | undefined): Promise<Resp
     return json({ ...local, ai, human: 100 - ai, source: "Hugging Face · RoBERTa" });
   } catch { return json({ ...local, source: "Local estimate · remote detector unavailable" }); }
 }
+
