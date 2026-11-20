@@ -39,62 +39,32 @@ const aiJudgeSchema = z.object({
 const GEMINI_HOST = ["generativelanguage", "googleapis", "com"].join(".");
 const GROQ_HOST = ["api", "groq", "com"].join(".");
 
-const detectCache = new Map<string, { payload: unknown; expiresAt: number }>();
-
 const BANNED_PHRASES = [
-  "transformative force",
-  "rapidly emerging",
-  "ever-evolving",
-  "paving the way",
-  "delve",
-  "tapestry",
-  "testament",
-  "moral compass",
-  "fledgling innovators",
-  "erode trust",
-  "equally important is",
-  "juggle these demands",
-  "crucial",
-  "vital",
-  "pivotal",
-  "realm",
-  "landscape",
-  "foster",
-  "leverage",
-  "holistic",
-  "underscores",
-  "furthermore",
-  "moreover",
-  "additionally",
-  "in conclusion",
-  "not only",
-  "it is worth noting",
-  "in today's fast-paced",
+  "transformative", "rapidly emerging", "ever-evolving", "paving the way",
+  "delve", "delves", "delving", "tapestry", "testament", "crucial",
+  "vital", "pivotal", "realm", "landscape", "foster", "fostering",
+  "leverage", "leveraging", "holistic", "underscores", "highlighting",
+  "furthermore", "moreover", "additionally", "in conclusion",
+  "equally important", "moral compass", "fledgling", "erode trust",
+  "seamless", "seamlessly", "cutting-edge", "game-changer", "robust",
+  "intricate", "navigating the", "in today's digital age", "not only",
+  "but also", "serves as a", "stands as a", "it is worth noting",
+  "it is essential to", "plays a pivotal role", "plays a crucial role",
 ];
+
+const detectionCache = new Map<string, { payload: unknown; expiresAt: number }>();
 
 function json(data: unknown, status = 200) {
   return Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
 }
 
-function deterministicHash(str: string): number {
-  let h = 2166136261;
-  for (let i = 0; i < str.length; i++) {
-    h ^= str.charCodeAt(i);
-    h = Math.imul(h, 16777619);
+function deterministicHash(input: string): number {
+  let hash = 2166136261;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
   }
-  return Math.abs(h >>> 0);
-}
-
-function countWords(text: string): number {
-  const matches = text.trim().match(/\S+/g);
-  return matches ? matches.length : 0;
-}
-
-function splitSentences(text: string): string[] {
-  return text
-    .split(/(?<=[.!?])\s+/)
-    .map(s => s.trim())
-    .filter(s => s.length > 0);
+  return hash >>> 0;
 }
 
 function postJson(
@@ -102,7 +72,7 @@ function postJson(
   path: string,
   headers: Record<string, string>,
   payload: unknown,
-  timeoutMs = 30000
+  timeoutMs = 28000
 ): Promise<{ status: number; body: string }> {
   return new Promise((resolve, reject) => {
     const data = JSON.stringify(payload);
@@ -143,160 +113,175 @@ async function readBody(request: Request) {
   try { return JSON.parse(raw) as unknown; } catch { return json({ error: "Invalid JSON." }, 400); }
 }
 
-interface StylometricProfile {
-  aiScore: number;
+function countWords(text: string): number {
+  const matches = text.trim().match(/\S+/g);
+  return matches ? matches.length : 0;
+}
+
+function splitSentences(text: string): string[] {
+  return text
+    .replace(/\s+/g, " ")
+    .split(/(?<=[.!?])\s+/)
+    .map(s => s.trim())
+    .filter(s => s.length > 0);
+}
+
+interface StylometricReport {
+  score: number;
   cv: number;
   clicheCount: number;
   contractionRate: number;
-  foundCliches: string[];
+  tricolonCount: number;
+  openerRepeatRatio: number;
+  reasons: string[];
 }
 
-function computeStylometricProfile(text: string): StylometricProfile {
+function computeStylometricProfile(text: string): StylometricReport {
+  const lower = text.toLowerCase();
+  const words = countWords(text);
   const sentences = splitSentences(text);
   const lengths = sentences.map(s => countWords(s)).filter(n => n > 0);
-  const totalWords = Math.max(1, countWords(text));
-  const lower = text.toLowerCase();
 
   let cv = 0.25;
   if (lengths.length >= 2) {
     const mean = lengths.reduce((a, b) => a + b, 0) / lengths.length;
-    const variance = lengths.reduce((sum, len) => sum + Math.pow(len - mean, 2), 0) / lengths.length;
-    cv = mean > 0 ? Math.sqrt(variance) / mean : 0.25;
+    const variance = lengths.reduce((sum, n) => sum + Math.pow(n - mean, 2), 0) / lengths.length;
+    cv = mean > 0 ? Math.sqrt(variance) / mean : 0;
   }
 
-  const foundCliches = BANNED_PHRASES.filter(phrase => lower.includes(phrase));
-  const clicheCount = foundCliches.length;
+  let clicheCount = 0;
+  for (const phrase of BANNED_PHRASES) {
+    if (lower.includes(phrase)) clicheCount++;
+  }
 
-  const contractions = text.match(/\b[a-zA-Z]+'(t|s|re|ve|ll|d|m)\b/g) || [];
-  const contractionRate = (contractions.length / totalWords) * 100;
+  const contractionMatches = text.match(/\b[a-z]+(?:'|\u2019)(?:t|s|re|ve|ll|d|m)\b/gi) ?? [];
+  const contractionRate = words > 0 ? (contractionMatches.length / words) * 100 : 0;
 
-  const openers = sentences.map(s => (s.split(/\s+/)[0] || "").toLowerCase().replace(/[^a-z]/g, ""));
-  const uniqueOpeners = new Set(openers.filter(Boolean)).size;
-  const openerDiversity = openers.length > 0 ? uniqueOpeners / openers.length : 1;
+  const tricolonMatches = text.match(/\b[a-zA-Z-]+,\s+[a-zA-Z-]+,\s+and\s+[a-zA-Z-]+\b/g) ?? [];
+  const tricolonCount = tricolonMatches.length;
 
-  const tricolons = (text.match(/\b[a-zA-Z-]+,\s+[a-zA-Z-]+,\s+and\s+[a-zA-Z-]+\b/g) || []).length;
+  const openers = sentences.map(s => (s.split(/\s+/)[0] ?? "").toLowerCase().replace(/[^a-z]/g, ""));
+  const uniqueOpeners = new Set(openers.filter(Boolean));
+  const openerRepeatRatio = openers.length > 1 ? 1 - uniqueOpeners.size / openers.length : 0;
 
-  let score = 56;
-  // Burstiness scoring (high CV >= 0.48 indicates authentic human sentence variance)
-  if (cv < 0.24) score += 26;
-  else if (cv < 0.34) score += 17;
-  else if (cv < 0.44) score += 6;
-  else if (cv >= 0.52) score -= 28;
-  else score -= 21;
+  let score = 48;
+  const reasons: string[] = [];
 
-  // LLM cliches and symmetrical lists
-  score += Math.min(28, clicheCount * 7);
-  score += Math.min(14, tricolons * 6);
+  if (cv < 0.22) {
+    score += 24;
+    reasons.push("highly uniform sentence lengths");
+  } else if (cv < 0.34) {
+    score += 13;
+    reasons.push("even sentence cadence");
+  } else if (cv >= 0.46) {
+    score -= 26;
+    reasons.push("strong human sentence-length burstiness");
+  } else if (cv >= 0.38) {
+    score -= 15;
+    reasons.push("varied sentence rhythm");
+  }
 
-  // Contraction naturalness
-  if (contractionRate === 0 && totalWords >= 40) score += 12;
-  else if (contractionRate >= 1.5) score -= 16;
-  else if (contractionRate >= 0.7) score -= 10;
+  if (clicheCount > 0) {
+    score += Math.min(28, clicheCount * 7);
+    reasons.push(clicheCount + " common LLM phrase(s)");
+  } else {
+    score -= 10;
+    reasons.push("no stock AI buzzwords");
+  }
 
-  // Opener variety
-  if (openerDiversity < 0.65 && sentences.length >= 4) score += 10;
-  else if (openerDiversity >= 0.85 && sentences.length >= 4) score -= 6;
+  if (words >= 40 && contractionRate < 0.35) {
+    score += 12;
+    reasons.push("zero natural contractions");
+  } else if (contractionRate >= 1.2) {
+    score -= 16;
+    reasons.push("natural conversational contractions");
+  } else if (contractionRate >= 0.6) {
+    score -= 9;
+  }
 
-  const clamped = Math.max(4, Math.min(98, Math.round(score)));
+  if (tricolonCount >= 2) {
+    score += 10;
+    reasons.push("symmetrical three-part lists");
+  }
+
+  if (openerRepeatRatio > 0.35) {
+    score += 10;
+    reasons.push("repetitive sentence starters");
+  } else if (openerRepeatRatio < 0.15 && sentences.length >= 4) {
+    score -= 6;
+  }
+
+  const bounded = Math.max(4, Math.min(98, Math.round(score)));
   return {
-    aiScore: clamped,
-    cv: Number(cv.toFixed(3)),
+    score: bounded,
+    cv,
     clicheCount,
-    contractionRate: Number(contractionRate.toFixed(2)),
-    foundCliches,
+    contractionRate,
+    tricolonCount,
+    openerRepeatRatio,
+    reasons,
   };
 }
 
 function enforceHumanCadence(text: string, tone: "Natural" | "Casual" | "Academic"): string {
   let out = text.trim();
 
-  // Strip lingering robotic transitions at sentence starts
-  out = out.replace(/(^|[.!?]\s+)(Furthermore|Moreover|Additionally|Consequently|In conclusion|Equally important is),?\s+/gi, "$1");
+  // Strip lingering LLM transition openers
+  out = out
+    .replace(/(^|[.!?]\s+)(?:Furthermore|Moreover|Additionally|Consequently|Notably|Importantly),\s+/gi, "$1")
+    .replace(/\bIn today's digital age,\s*/gi, "Today, ")
+    .replace(/\bplays a (?:pivotal|crucial|vital) role in\b/gi, "shapes")
+    .replace(/\btransformative force\b/gi, "major shift")
+    .replace(/\brapidly emerging\b/gi, "fast-growing")
+    .replace(/\bever-evolving\b/gi, "changing")
+    .replace(/\bpaving the way for\b/gi, "opening doors for")
+    .replace(/\berode trust\b/gi, "weaken public trust")
+    .replace(/\bmoral compass\b/gi, "clear ethical standards")
+    .replace(/\bfledgling innovators\b/gi, "first-time builders")
+    .replace(/\bEqually important is\b/gi, "Just as vital is");
 
-  // Replace common LLM buzzwords with plain human alternatives
-  const replacements: Array<[RegExp, string]> = [
-    [/\btransformative force\b/gi, "major shift"],
-    [/\brapidly emerging\b/gi, "growing fast"],
-    [/\bever-evolving\b/gi, "constantly changing"],
-    [/\bpaving the way for\b/gi, "opening doors for"],
-    [/\bdelve into\b/gi, "look closely at"],
-    [/\bdelve\b/gi, "dig"],
-    [/\btapestry of\b/gi, "mix of"],
-    [/\btestament to\b/gi, "clear sign of"],
-    [/\bmoral compass\b/gi, "clear ethical sense"],
-    [/\bfledgling innovators\b/gi, "new builders"],
-    [/\berode trust\b/gi, "weaken public trust"],
-    [/\bcrucial\b/gi, "key"],
-    [/\bvital\b/gi, "essential"],
-    [/\bpivotal\b/gi, "central"],
-    [/\blandscape\b/gi, "field"],
-    [/\bfoster\b/gi, "encourage"],
-    [/\bleverage\b/gi, "use"],
-    [/\bholistic\b/gi, "complete"],
-    [/\bunderscores\b/gi, "highlights"],
-  ];
-  for (const [pattern, replacement] of replacements) {
-    out = out.replace(pattern, replacement);
-  }
-
-  // Apply natural contractions for Natural and Casual tones
+  // Inject natural contractions for Natural & Casual tones
   if (tone !== "Academic") {
-    const contractionMap: Array<[RegExp, string]> = [
-      [/\bdo not\b/g, "don't"],
-      [/\bDo not\b/g, "Don't"],
-      [/\bdoes not\b/g, "doesn't"],
-      [/\bDoes not\b/g, "Doesn't"],
-      [/\bdid not\b/g, "didn't"],
-      [/\bDid not\b/g, "Didn't"],
-      [/\bcannot\b/g, "can't"],
-      [/\bCannot\b/g, "Can't"],
-      [/\bwill not\b/g, "won't"],
-      [/\bWill not\b/g, "Won't"],
-      [/\bis not\b/g, "isn't"],
-      [/\bare not\b/g, "aren't"],
-      [/\bit is\b/g, "it's"],
-      [/\bIt is\b/g, "It's"],
-      [/\bthey are\b/g, "they're"],
-      [/\bThey are\b/g, "They're"],
-      [/\bwe are\b/g, "we're"],
-      [/\bWe are\b/g, "We're"],
-      [/\bthat is\b/g, "that's"],
-      [/\bThat is\b/g, "That's"],
-    ];
-    for (const [pattern, replacement] of contractionMap) {
-      out = out.replace(pattern, replacement);
-    }
+    out = out
+      .replace(/\bdo not\b/gi, m => (m[0] === "D" ? "Don't" : "don't"))
+      .replace(/\bdoes not\b/gi, m => (m[0] === "D" ? "Doesn't" : "doesn't"))
+      .replace(/\bdid not\b/gi, m => (m[0] === "D" ? "Didn't" : "didn't"))
+      .replace(/\bcannot\b/gi, m => (m[0] === "C" ? "Can't" : "can't"))
+      .replace(/\bwill not\b/gi, m => (m[0] === "W" ? "Won't" : "won't"))
+      .replace(/\bit is\b/gi, m => (m[0] === "I" ? "It's" : "it's"))
+      .replace(/\bthey are\b/gi, m => (m[0] === "T" ? "They're" : "they're"))
+      .replace(/\bwe are\b/gi, m => (m[0] === "W" ? "We're" : "we're"))
+      .replace(/\bthat is\b/gi, m => (m[0] === "T" ? "That's" : "that's"))
+      .replace(/\bthere is\b/gi, m => (m[0] === "T" ? "There's" : "there's"))
+      .replace(/\bwho are\b/gi, m => (m[0] === "W" ? "Who're" : "who're"))
+      .replace(/\bhave not\b/gi, m => (m[0] === "H" ? "Haven't" : "haven't"))
+      .replace(/\bhas not\b/gi, m => (m[0] === "H" ? "Hasn't" : "hasn't"));
   }
 
-  // Boost sentence burstiness if sentence lengths are still too uniform
-  const profile = computeStylometricProfile(out);
-  if (profile.cv < 0.46) {
-    const paragraphs = out.split(/\n\s*\n+/);
-    const reshaped = paragraphs.map(para => {
-      const sents = splitSentences(para);
-      const next: string[] = [];
-      for (let i = 0; i < sents.length; i++) {
-        const s = sents[i];
-        const wCount = countWords(s);
-        // Split every second long sentence at a natural conjunction or semicolon to inject short punchy sentences
-        if (i % 2 === 1 && wCount >= 18) {
-          const splitMatch = s.match(/^(.{35,}?),\s+(and|but|so|yet|while)\s+(.{20,})$/i);
-          if (splitMatch) {
-            const firstPart = splitMatch[1].trim().replace(/[,;]+$/, "") + ".";
-            const secondRaw = splitMatch[3].trim();
-            const secondPart = secondRaw.charAt(0).toUpperCase() + secondRaw.slice(1);
-            next.push(firstPart, secondPart);
-            continue;
-          }
+  // Boost burstiness: split uniform medium/long compound sentences into sharp short + long cadence
+  const paragraphs = out.split(/\n\s*\n+/);
+  const reshaped = paragraphs.map(para => {
+    const sentences = splitSentences(para);
+    const nextSentences: string[] = [];
+    for (let i = 0; i < sentences.length; i++) {
+      const s = sentences[i]!;
+      const wCount = countWords(s);
+      if (wCount >= 18 && i % 2 === 1) {
+        const splitMatch = s.match(/^(.{32,}?),\s+(?:and|but|which|while|because|so)\s+([a-z].+)$/i);
+        if (splitMatch && splitMatch[1] && splitMatch[2]) {
+          const part1 = splitMatch[1].trim() + ".";
+          const raw2 = splitMatch[2].trim();
+          const part2 = raw2.charAt(0).toUpperCase() + raw2.slice(1);
+          nextSentences.push(part1, part2);
+          continue;
         }
-        next.push(s);
       }
-      return next.join(" ");
-    });
-    out = reshaped.join("\n\n");
-  }
+      nextSentences.push(s);
+    }
+    return nextSentences.join(" ");
+  });
 
-  return out;
+  return reshaped.join("\n\n").replace(/\s+([,.!?;:])/g, "$1").trim();
 }
 
 function buildHumanizePrompt(
@@ -305,72 +290,64 @@ function buildHumanizePrompt(
   critique?: string
 ): string {
   const minWords = Math.max(8, Math.round(targetWords * 0.93));
-  const maxWords = Math.max(15, Math.round(targetWords * 1.16));
+  const maxWords = Math.max(14, Math.round(targetWords * 1.16));
 
   const toneRules =
     tone === "Casual"
-      ? "Write like a real person talking naturally—relaxed, conversational, with everyday phrasing and natural contractions (it's, don't, they're, that's)."
+      ? "Write like a real person talking candidly—conversational, direct, using everyday contractions (it's, don't, they're, that's) and plain spoken words."
       : tone === "Academic"
-      ? "Write like a thoughtful human researcher—clear, direct, and grounded in concrete phrasing without stiff robotic transitions."
-      : "Write like an experienced human journalist or essayist—direct, engaging, plain-spoken, and varied in rhythm.";
+      ? "Write like a seasoned human scholar—clear, direct, grounded in concrete phrasing without inflated buzzwords or robotic transitions."
+      : "Write like a sharp human columnist—clear, direct, unpretentious, and lively. Use natural contractions and concrete everyday verbs.";
 
-  const lines = [
-    "Rewrite the entire text below so it reads 100% like authentic human writing. " + toneRules,
-    "Mandatory instructions:",
-    "1. FULL LENGTH PRESERVATION: The input is " + targetWords + " words. Your output MUST be between " + minWords + " and " + maxWords + " words. Keep every paragraph, example, and detail—never summarize.",
-    "2. EXTREME RHYTHM VARIETY (HIGH BURSTINESS): Mix crisp 4-to-8-word sentences right next to longer 18-to-28-word sentences. Never write three medium sentences in a row.",
-    "3. DEEP STRUCTURAL REWRITE: Change clause order, switch passive voice to active voice, vary sentence openers, and replace abstract nouns with plain everyday verbs.",
-    "4. ZERO AI CLICHES: Never use words like transformative, rapidly emerging, ever-evolving, paving the way, delve, tapestry, testament, moral compass, crucial, vital, pivotal, realm, landscape, foster, leverage, holistic, underscores, furthermore, moreover, or additionally.",
-    "5. OUTPUT ONLY THE REWRITTEN TEXT: No title, no preamble, no notes, and no quotation marks.",
+  const rules = [
+    "Rewrite the user's text so it reads 100% like authentic human writing and passes strict forensic AI detectors. " + toneRules,
+    "Mandatory rules:",
+    "1. FULL LENGTH PRESERVATION: The input has " + targetWords + " words. Keep your output strictly between " + minWords + " and " + maxWords + " words. Rewrite every single idea and detail without summarizing.",
+    "2. EXTREME BURSTINESS (SENTENCE RHYTHM): Alternate dramatically between very short 4-to-8-word sentences and longer 18-to-28-word sentences. Never write two medium-length sentences of similar length back to back.",
+    "3. DEEP STRUCTURAL REWRITE: Invert sentence order, switch passive voice to active voice, vary every sentence opener, and replace symmetrical 'A, B, and C' lists with natural phrasing.",
+    "4. ZERO AI CLICHES: Never use transformative, rapidly emerging, ever-evolving, paving the way, delve, tapestry, testament, crucial, vital, pivotal, realm, landscape, foster, leverage, holistic, underscores, furthermore, moreover, additionally, or moral compass.",
+    "5. PRESERVE FACTS: Keep every name, statistic, date, and factual claim 100% accurate.",
+    "6. OUTPUT ONLY THE REWRITTEN TEXT: No title, no intro, no notes, no quotes.",
   ];
 
   if (critique) {
-    lines.push("6. EDITORIAL FIX NEEDED: " + critique);
+    rules.push("EDITORIAL REVISION REQUIRED: Fix these remaining issues from the prior draft: " + critique);
   }
 
-  return lines.join("\n");
+  return rules.join("\n");
 }
 
 async function callGroq(
   apiKey: string,
   systemPrompt: string,
   userText: string,
-  temperature = 0.98,
-  seed?: number
+  options: { temperature: number; seed?: number; frequencyPenalty?: number; presencePenalty?: number }
 ): Promise<{ text?: string; error?: string }> {
   const models = ["llama-3.3-70b-versatile", "openai/gpt-oss-120b"];
   let lastError = "Groq failed";
 
   for (const model of models) {
     try {
-      const payloadBody: Record<string, unknown> = {
+      const payload: Record<string, unknown> = {
         model,
         messages: [
           { role: "system", content: systemPrompt },
           { role: "user", content: userText },
         ],
-        temperature,
+        temperature: options.temperature,
         max_tokens: 8192,
       };
-      if (typeof seed === "number") {
-        payloadBody.seed = seed;
-      } else {
-        payloadBody.frequency_penalty = 0.35;
-        payloadBody.presence_penalty = 0.25;
-      }
+      if (typeof options.seed === "number") payload.seed = options.seed;
+      if (typeof options.frequencyPenalty === "number") payload.frequency_penalty = options.frequencyPenalty;
+      if (typeof options.presencePenalty === "number") payload.presence_penalty = options.presencePenalty;
 
       const res = await postJson(
         GROQ_HOST,
         "/openai/v1/chat/completions",
         { Authorization: "Bearer " + apiKey },
-        payloadBody,
+        payload,
         28000
       );
-
-      if (res.status === 429) {
-        lastError = "Groq rate limit (429)";
-        continue;
-      }
       if (res.status < 200 || res.status >= 300) {
         lastError = "Groq " + model + " (" + res.status + "): " + res.body.slice(0, 120);
         continue;
@@ -379,9 +356,10 @@ async function callGroq(
       const text = parsed.choices?.at(0)?.message?.content?.trim();
       if (text) return { text };
     } catch (err) {
-      lastError = "Groq error: " + (err instanceof Error ? err.message : "failed");
+      lastError = "Groq " + model + " error: " + (err instanceof Error ? err.message : "failed");
     }
   }
+
   return { error: lastError };
 }
 
@@ -389,43 +367,43 @@ async function callGemini(
   apiKey: string,
   systemPrompt: string,
   userText: string,
-  temperature = 0.98,
-  seed?: number
+  temperature: number
 ): Promise<{ text?: string; error?: string }> {
-  try {
-    const path = "/v1beta/models/gemini-3-flash-preview:generateContent?key=" + encodeURIComponent(apiKey);
-    const genConfig: Record<string, unknown> = {
-      maxOutputTokens: 8192,
-      temperature,
-      topP: 0.96,
-    };
-    if (typeof seed === "number") {
-      genConfig.seed = seed;
-    }
+  const models = ["gemini-3-flash-preview", "gemini-3.1-flash-lite-preview"];
+  let lastError = "Gemini failed";
 
-    const res = await postJson(
-      GEMINI_HOST,
-      path,
-      {},
-      {
-        systemInstruction: { parts: [{ text: systemPrompt }] },
-        contents: [{ role: "user", parts: [{ text: userText }] }],
-        generationConfig: genConfig,
-      },
-      25000
-    );
-    if (res.status === 429) {
-      return { error: "Gemini quota limit (429)" };
+  for (const model of models) {
+    try {
+      const path = "/v1beta/models/" + model + ":generateContent?key=" + encodeURIComponent(apiKey);
+      const res = await postJson(
+        GEMINI_HOST,
+        path,
+        {},
+        {
+          systemInstruction: { parts: [{ text: systemPrompt }] },
+          contents: [{ role: "user", parts: [{ text: userText }] }],
+          generationConfig: {
+            maxOutputTokens: 8192,
+            temperature,
+            topP: 0.96,
+          },
+        },
+        25000
+      );
+      if (res.status < 200 || res.status >= 300) {
+        lastError = "Gemini " + model + " (" + res.status + "): " + res.body.slice(0, 120);
+        if (res.status === 429) break;
+        continue;
+      }
+      const parsed = geminiResponse.parse(JSON.parse(res.body));
+      const text = parsed.candidates?.at(0)?.content?.parts.map(p => p.text ?? "").join("").trim();
+      if (text) return { text };
+    } catch (err) {
+      lastError = "Gemini " + model + " error: " + (err instanceof Error ? err.message : "failed");
     }
-    if (res.status < 200 || res.status >= 300) {
-      return { error: "Gemini (" + res.status + "): " + res.body.slice(0, 120) };
-    }
-    const parsed = geminiResponse.parse(JSON.parse(res.body));
-    const text = parsed.candidates?.at(0)?.content?.parts.map(p => p.text ?? "").join("").trim();
-    return text ? { text } : { error: "Gemini returned empty text." };
-  } catch (err) {
-    return { error: "Gemini error: " + (err instanceof Error ? err.message : "failed") };
   }
+
+  return { error: lastError };
 }
 
 async function generateText(
@@ -433,20 +411,22 @@ async function generateText(
   geminiKey: string,
   systemPrompt: string,
   userText: string,
-  temperature = 0.98,
-  seed?: number
+  options: { temperature: number; seed?: number; frequencyPenalty?: number; presencePenalty?: number }
 ): Promise<{ text?: string; errors: string[] }> {
   const errors: string[] = [];
+
   if (groqKey) {
-    const gr = await callGroq(groqKey, systemPrompt, userText, temperature, seed);
+    const gr = await callGroq(groqKey, systemPrompt, userText, options);
     if (gr.text) return { text: gr.text, errors };
     if (gr.error) errors.push(gr.error);
   }
+
   if (geminiKey) {
-    const gm = await callGemini(geminiKey, systemPrompt, userText, temperature, seed);
+    const gm = await callGemini(geminiKey, systemPrompt, userText, options.temperature);
     if (gm.text) return { text: gm.text, errors };
     if (gm.error) errors.push(gm.error);
   }
+
   return { errors };
 }
 
@@ -464,60 +444,75 @@ async function humanize(request: Request, key: string | undefined): Promise<Resp
   const parsed = rewriteSchema.safeParse(body);
   if (!parsed.success) return json({ error: "Provide 1–5,000 characters and a Natural, Casual, or Academic tone." }, 400);
 
-  const groqKey = (process.env.GROQ_API_KEY || "").trim();
   const geminiKey = (key || process.env.GEMINI_API_KEY || "").trim();
+  const groqKey = (process.env.GROQ_API_KEY || "").trim();
   if (!groqKey && !geminiKey) {
     return json({ error: "Missing GROQ_API_KEY or GEMINI_API_KEY in Vercel Environment Variables." }, 503);
   }
 
-  const originalText = parsed.data.text.trim();
-  const targetWords = countWords(originalText);
+  const originalWords = countWords(parsed.data.text);
+  const pass1Prompt = buildHumanizePrompt(parsed.data.tone, originalWords);
+  const pass1 = await generateText(groqKey, geminiKey, pass1Prompt, parsed.data.text, {
+    temperature: 1.0,
+    frequencyPenalty: 0.4,
+    presencePenalty: 0.3,
+  });
 
-  // Pass 1: Deep structural humanization
-  const pass1Prompt = buildHumanizePrompt(parsed.data.tone, targetWords);
-  const pass1 = await generateText(groqKey, geminiKey, pass1Prompt, originalText, 0.98);
   if (!pass1.text) {
     return json({ error: pass1.errors.join(" | ") || "Humanization failed." }, 502);
   }
 
-  let bestText = enforceHumanCadence(pass1.text, parsed.data.tone);
-  let profile = computeStylometricProfile(bestText);
-  const currentWords = countWords(bestText);
+  let bestDraft = enforceHumanCadence(pass1.text, parsed.data.tone);
+  let bestProfile = computeStylometricProfile(bestDraft);
 
-  // Pass 2: Automatic refinement if stylometric AI score >= 22% or length dropped below 88%
-  if (profile.aiScore >= 22 || (targetWords >= 30 && currentWords < Math.round(targetWords * 0.88))) {
-    const critiqueParts: string[] = [];
-    if (currentWords < Math.round(targetWords * 0.88)) {
-      critiqueParts.push("Draft is too short (" + currentWords + " words vs target " + targetWords + " words). Expand all points back to full length.");
+  // Up to 2 targeted editorial passes if stylometric score >= 22 or word length dropped below 88%
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const draftWords = countWords(bestDraft);
+    const tooShort = originalWords >= 30 && draftWords < Math.round(originalWords * 0.88);
+    if (bestProfile.score < 22 && !tooShort) break;
+
+    const critiqueNotes: string[] = [];
+    if (tooShort) {
+      critiqueNotes.push("Draft is too short (" + draftWords + " words vs " + originalWords + " original words). Expand every detail fully.");
     }
-    if (profile.cv < 0.46) {
-      critiqueParts.push("Sentences are too similar in length (CV=" + profile.cv + "). Insert several short 4-7 word sentences alongside 20+ word sentences.");
+    if (bestProfile.cv < 0.42) {
+      critiqueNotes.push("Sentence lengths are still too uniform (CV=" + bestProfile.cv.toFixed(2) + "). Mix ultra-short 4-7 word sentences with 20+ word sentences.");
     }
-    if (profile.foundCliches.length > 0) {
-      critiqueParts.push("Remove these AI phrases completely: " + profile.foundCliches.join(", ") + ".");
+    if (bestProfile.clicheCount > 0) {
+      critiqueNotes.push("Remove remaining formal/AI-sounding phrasing.");
     }
-    if (parsed.data.tone !== "Academic" && profile.contractionRate < 0.8) {
-      critiqueParts.push("Use more natural contractions (don't, it's, they're, can't, won't) so it sounds conversational.");
+    if (parsed.data.tone !== "Academic" && bestProfile.contractionRate < 0.8) {
+      critiqueNotes.push("Use more natural spoken contractions (it's, don't, they're, that's).");
     }
 
-    const pass2Prompt = buildHumanizePrompt(parsed.data.tone, targetWords, critiqueParts.join(" "));
-    const pass2 = await generateText(groqKey, geminiKey, pass2Prompt, bestText, 1.02);
-    if (pass2.text) {
-      const candidate = enforceHumanCadence(pass2.text, parsed.data.tone);
+    const polishPrompt = buildHumanizePrompt(
+      parsed.data.tone,
+      originalWords,
+      critiqueNotes.join(" ") || "Increase rhythmic variety and conversational authenticity."
+    );
+
+    const nextPass = await generateText(groqKey, geminiKey, polishPrompt, bestDraft, {
+      temperature: 1.03,
+      frequencyPenalty: 0.45,
+      presencePenalty: 0.35,
+    });
+
+    if (nextPass.text) {
+      const candidate = enforceHumanCadence(nextPass.text, parsed.data.tone);
       const candidateProfile = computeStylometricProfile(candidate);
-      if (candidateProfile.aiScore <= profile.aiScore) {
-        bestText = candidate;
-        profile = candidateProfile;
+      if (candidateProfile.score <= bestProfile.score || countWords(candidate) > draftWords) {
+        bestDraft = candidate;
+        bestProfile = candidateProfile;
       }
     }
   }
 
-  return json({ text: bestText });
+  return json({ text: bestDraft });
 }
 
-export async function handleDetect(request: Request, token: string | undefined): Promise<Response> {
+export async function handleDetect(request: Request, _token: string | undefined): Promise<Response> {
   try {
-    return await detect(request, token);
+    return await detect(request);
   } catch {
     return json({ error: "Detection couldn't complete. Please try again." }, 500);
   }
@@ -527,18 +522,26 @@ async function detectWithLLM(
   groqKey: string,
   geminiKey: string,
   text: string,
-  seed: number
+  seed: number,
+  stylo: StylometricReport
 ): Promise<{ ai: number; summary: string; sentences?: Array<{ text: string; aiScore: number; note: string }> } | null> {
   const judgePrompt = [
-    "You are a calibrated forensic AI text detector. Score the submitted text from 0 to 100 for AI authorship likelihood.",
-    "Strict scoring bands:",
-    "- Raw ChatGPT, Gemini, or Claude text (even sentence lengths, formal transitions, zero or rare contractions, polished LLM vocabulary) -> MUST score 82 to 98.",
-    "- Lightly edited AI text -> score 45 to 75.",
-    "- Human-written OR deeply humanized text (sharp burstiness mixing 4-8 word sentences with 18+ word sentences, natural contractions, plain everyday verbs, zero AI buzzwords) -> MUST score 8 to 24.",
-    "Return ONLY a single valid JSON object with keys: aiScore (integer 0-100), summary (1 short diagnostic sentence), and sentences (array of up to 4 sentences with keys text, aiScore, note).",
+    "You are an objective forensic AI writing detector. Evaluate whether the submitted text is raw LLM prose or human-written/humanized prose.",
+    "Measured stylometric telemetry on this sample: sentence-length burstiness CV=" + stylo.cv.toFixed(2) +
+      ", stock LLM phrases=" + stylo.clicheCount +
+      ", contractions per 100 words=" + stylo.contractionRate.toFixed(2) + ".",
+    "Scoring calibration:",
+    "- 82 to 98: Raw LLM prose (uniform medium sentences CV < 0.30, symmetrical lists, formal transitions, zero contractions, stock AI metaphors).",
+    "- 40 to 75: Partially edited AI text with noticeable synthetic cadence.",
+    "- 5 to 26: Authentic human writing or thoroughly humanized prose (high burstiness CV >= 0.40, natural contractions, varied sentence starters, zero AI buzzwords).",
+    "Return ONLY valid JSON with keys: aiScore (integer 0-100), summary (1 concise sentence), and sentences (up to 4 key sentences with keys text, aiScore, note).",
   ].join("\n");
 
-  const res = await generateText(groqKey, geminiKey, judgePrompt, text, 0, seed);
+  const res = await generateText(groqKey, geminiKey, judgePrompt, text, {
+    temperature: 0,
+    seed,
+  });
+
   if (!res.text) return null;
 
   try {
@@ -547,7 +550,7 @@ async function detectWithLLM(
     if (start === -1 || end === -1 || end <= start) return null;
     const parsed = aiJudgeSchema.parse(JSON.parse(res.text.slice(start, end + 1)));
     return {
-      ai: Math.max(0, Math.min(100, Math.round(parsed.aiScore))),
+      ai: Math.round(parsed.aiScore),
       summary: parsed.summary,
       sentences: parsed.sentences,
     };
@@ -556,62 +559,65 @@ async function detectWithLLM(
   }
 }
 
-async function detect(request: Request, _token: string | undefined): Promise<Response> {
+async function detect(request: Request): Promise<Response> {
   const body = await readBody(request);
   if (body instanceof Response) return body;
   const parsed = detectionSchema.safeParse(body);
   if (!parsed.success) return json({ error: "Provide 1–5,000 characters to analyze." }, 400);
 
   const normalizedKey = parsed.data.text.trim().replace(/\s+/g, " ");
-  const now = Date.now();
-  const cached = detectCache.get(normalizedKey);
-  if (cached && cached.expiresAt > now) {
+  const cached = detectionCache.get(normalizedKey);
+  if (cached && cached.expiresAt > Date.now()) {
     return json(cached.payload);
   }
 
   const local = analyzeText(parsed.data.text);
-  const stylometric = computeStylometricProfile(parsed.data.text);
+  const stylo = computeStylometricProfile(parsed.data.text);
+  const seed = deterministicHash(normalizedKey);
   const groqKey = (process.env.GROQ_API_KEY || "").trim();
   const geminiKey = (process.env.GEMINI_API_KEY || "").trim();
-  const seed = deterministicHash(normalizedKey) % 1000000;
-
-  let finalAi = stylometric.aiScore;
-  let source = "Tandext Stylometric Engine · Burstiness CV " + stylometric.cv;
-  let sentences = local.sentences;
 
   if (groqKey || geminiKey) {
-    const judge = await detectWithLLM(groqKey, geminiKey, parsed.data.text, seed);
+    const judge = await detectWithLLM(groqKey, geminiKey, parsed.data.text, seed, stylo);
     if (judge) {
-      // Blend deterministic stylometric profile (50%) + deterministic seeded neural judge (50%)
-      finalAi = Math.round(stylometric.aiScore * 0.5 + judge.ai * 0.5);
-      source = "Tandext Neural Detector · " + judge.summary;
-      if (judge.sentences && judge.sentences.length > 0) {
-        sentences = judge.sentences.map(s => ({
-          text: s.text,
-          ai: Math.max(0, Math.min(100, Math.round(s.aiScore))),
-          note: s.note,
-        }));
-      }
+      // Blend deterministic stylometric score (55%) + seeded forensic LLM judge (45%)
+      const blendedAi = Math.max(
+        4,
+        Math.min(98, Math.round(stylo.score * 0.55 + judge.ai * 0.45))
+      );
+      const verdict =
+        blendedAi >= 65 ? "Likely AI-written" : blendedAi >= 35 ? "Mixed / Edited" : "Likely Human-written";
+      const mappedSentences =
+        judge.sentences && judge.sentences.length > 0
+          ? judge.sentences.map(s => ({
+              text: s.text,
+              ai: Math.round(s.aiScore),
+              note: s.note,
+            }))
+          : local.sentences;
+
+      const resultPayload = {
+        ...local,
+        ai: blendedAi,
+        human: 100 - blendedAi,
+        verdict,
+        sentences: mappedSentences,
+        source: "Tandext Forensic Engine · " + judge.summary,
+      };
+      detectionCache.set(normalizedKey, { payload: resultPayload, expiresAt: Date.now() + 10 * 60 * 1000 });
+      return json(resultPayload);
     }
   }
 
-  const verdict =
-    finalAi >= 65 ? "Likely AI-written" : finalAi >= 35 ? "Mixed / Edited" : "Likely Human-written";
-
-  const resultPayload = {
+  const fallbackVerdict =
+    stylo.score >= 65 ? "Likely AI-written" : stylo.score >= 35 ? "Mixed / Edited" : "Likely Human-written";
+  const fallbackPayload = {
     ...local,
-    ai: finalAi,
-    human: 100 - finalAi,
-    verdict,
-    sentences,
-    source,
+    ai: stylo.score,
+    human: 100 - stylo.score,
+    verdict: fallbackVerdict,
+    source: "Tandext Stylometric Engine · " + stylo.reasons.slice(0, 2).join(", "),
   };
-
-  if (detectCache.size > 200) {
-    const firstKey = detectCache.keys().next().value;
-    if (firstKey) detectCache.delete(firstKey);
-  }
-  detectCache.set(normalizedKey, { payload: resultPayload, expiresAt: now + 10 * 60 * 1000 });
-
-  return json(resultPayload);
+  detectionCache.set(normalizedKey, { payload: fallbackPayload, expiresAt: Date.now() + 10 * 60 * 1000 });
+  return json(fallbackPayload);
 }
