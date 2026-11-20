@@ -28,3 +28,8 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Application structure
+- Keep browser-safe text analysis and provider adapters in `src/lib/text-tools.ts` so the workspace rules can be tested independently.
+- Use the global semantic theme and shared button variants for the screenshot-driven UI so controls and responsive layouts remain consistent.
+- Never persist writing; optional user-provided provider keys are saved only with explicit device-storage consent.

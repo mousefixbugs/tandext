@@ -81,16 +81,17 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "Lovable App" },
-      { name: "description", content: "Lovable Generated Project" },
-      { name: "author", content: "Lovable" },
-      { property: "og:title", content: "Lovable App" },
-      { property: "og:description", content: "Lovable Generated Project" },
+      { title: "tandext — Write Human. Stay Original." },
+      { name: "description", content: "Detect AI writing and rewrite text naturally with tandext." },
+      
+      { property: "og:title", content: "tandext — Write Human. Stay Original." },
+      { property: "og:description", content: "Detect AI writing and rewrite text naturally with tandext." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
-      { name: "twitter:site", content: "@Lovable" },
+      
     ],
     links: [
+      { rel: "stylesheet", href: "https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;750&display=swap" },
       {
         rel: "stylesheet",
         href: appCss,
