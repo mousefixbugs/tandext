@@ -1,18 +1,62 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useRef, useState } from "react";
-import { ArrowRight, BookOpen, Check, CircleHelp, Copy, FileCheck2, FileText, Home, Info, LoaderCircle, LockKeyhole, LogOut, Menu, Paperclip, ScanSearch, Search, ShieldCheck, Sparkles, Star, UserRound, WandSparkles, X, Zap } from "lucide-react";
+import {
+  ArrowRight,
+  BookOpen,
+  Check,
+  CircleHelp,
+  Copy,
+  FileCheck2,
+  FileText,
+  Home,
+  Info,
+  LoaderCircle,
+  LockKeyhole,
+  Menu,
+  Paperclip,
+  ScanSearch,
+  Search,
+  ShieldCheck,
+  Sparkles,
+  Star,
+  UserRound,
+  WandSparkles,
+  X,
+  Zap,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Transformation, WingLogo } from "@/components/transformation";
-import { detectText, humanizeText, limitText, MAX_CHARACTERS, type Detection, type Tone } from "@/lib/text-tools";
+import {
+  detectText,
+  humanizeText,
+  limitText,
+  MAX_CHARACTERS,
+  type Detection,
+  type Tone,
+} from "@/lib/text-tools";
 
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
       { title: "tandext — Detect AI. Humanize Text." },
-      { name: "description", content: "Check writing for AI patterns and make your text sound naturally human with tandext's private text workspace." },
+      {
+        name: "description",
+        content:
+          "Check writing for AI patterns and make your text sound naturally human with tandext's private text workspace.",
+      },
       { property: "og:title", content: "tandext — Detect AI. Humanize Text." },
-      { property: "og:description", content: "Your private workspace for AI writing detection and natural text humanization." },
+      {
+        property: "og:description",
+        content:
+          "Your private workspace for AI writing detection and natural text humanization.",
+      },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
     ],
@@ -22,7 +66,7 @@ export const Route = createFileRoute("/")({
 
 function Aurora({ bottom = false }: { bottom?: boolean }) {
   return (
-    <div className={bottom ? "aurora aurora-bottom" : "aurora"} aria-hidden="true">
+    <div className={`aurora ${bottom ? "aurora-bottom" : ""}`} aria-hidden="true">
       <svg viewBox="0 0 1440 500" preserveAspectRatio="none">
         <defs>
           <linearGradient id={bottom ? "wave-bottom" : "wave-top"} x1="0" y1="0" x2="1" y2="1">
@@ -37,14 +81,14 @@ function Aurora({ bottom = false }: { bottom?: boolean }) {
         </defs>
         <path
           d="M-50-20H480C350 100 172 75 42 227L-50 290ZM1470-20H1390C1300 120 1150 75 1130 209 1270 149 1370 130 1470 65ZM-40 315C174 279 105 491 352 435S850 269 1140 416C1303 270 1368 288 1480 245V345C1260 344 1290 460 1100 462S766 331 540 444 123 519-40 399Z"
-          fill={"url(#" + (bottom ? "wave-bottom" : "wave-top") + ")"}
+          fill={`url(#${bottom ? "wave-bottom" : "wave-top"})`}
         />
         <path
           d="M-20 326C160 297 133 481 358 444S850 293 1120 428C1240 352 1349 283 1460 273M12-20C-20 90 43 138 45 211M1432-10C1330 127 1200 87 1132 197"
           fill="none"
           stroke="var(--primary)"
           strokeWidth="7"
-          filter={"url(#" + (bottom ? "soft-bottom" : "soft-top") + ")"}
+          filter={`url(#${bottom ? "soft-bottom" : "soft-top"})`}
         />
       </svg>
     </div>
@@ -52,28 +96,52 @@ function Aurora({ bottom = false }: { bottom?: boolean }) {
 }
 
 const features = [
-  { icon: ShieldCheck, title: "Accurate Detection", text: "Find AI-generated text with high precision." },
-  { icon: WandSparkles, title: "Natural Humanization", text: "Make your text sound more human and authentic." },
-  { icon: Zap, title: "Fast & Easy", text: "Get results in seconds." },
-  { icon: LockKeyhole, title: "100% Private", text: "Your text is never stored." },
+  {
+    icon: ShieldCheck,
+    title: "Accurate Detection",
+    text: "Find AI-generated text with high precision.",
+    detail:
+      "Analyzes sentence rhythm, burstiness, and neural language patterns to give you an instant AI vs. Human breakdown.",
+  },
+  {
+    icon: WandSparkles,
+    title: "Natural Humanization",
+    text: "Make your text sound more human and authentic.",
+    detail:
+      "Rewrites stiff, repetitive AI phrasing into natural prose across Natural, Casual, and Academic tones while keeping your facts intact.",
+  },
+  {
+    icon: Zap,
+    title: "Fast & Easy",
+    text: "Get results in seconds.",
+    detail:
+      "Paste up to 5,000 characters or upload a .txt / .md file and get results in one click.",
+  },
+  {
+    icon: LockKeyhole,
+    title: "100% Private",
+    text: "Your text is never stored.",
+    detail:
+      "All processing happens on the fly in memory—nothing is saved to a database or shared with third parties.",
+  },
 ];
 
 const faqs = [
   {
-    q: "How does tandext detect AI-generated writing?",
-    a: "tandext analyzes sentence-length burstiness, phrasing predictability, and linguistic patterns across multiple neural and statistical checks to estimate how likely text was generated by an LLM.",
+    q: "How does the tandext AI Detector work?",
+    a: "It checks sentence-length variation, phrasing predictability, and neural language markers to estimate whether text was generated by AI or written by a person.",
   },
   {
-    q: "Does the Humanizer keep my original meaning and facts?",
-    a: "Yes. Every rewrite preserves your core facts, names, and numbers while varying sentence rhythm and replacing stiff AI buzzwords with natural human phrasing.",
+    q: "Does the Humanizer change the meaning of my text?",
+    a: "No. It preserves all original facts, dates, and names while rewriting stiff sentence structures into natural human flow.",
   },
   {
-    q: "Is my text stored or shared?",
-    a: "Never. Your text is processed transiently for your session and is never saved to any database or used to train models.",
+    q: "Is my writing stored or used to train AI?",
+    a: "Never. Your text is processed strictly in memory and discarded immediately after returning your result.",
   },
   {
-    q: "What file types can I upload?",
-    a: "You can upload plain text (.txt) and Markdown (.md) files up to 1 MB (trimmed automatically to the 5,000-character workspace limit).",
+    q: "What file formats can I upload?",
+    a: "You can upload plain text (.txt) and Markdown (.md) files up to 1 MB (trimmed to 5,000 characters per run).",
   },
 ];
 
@@ -87,11 +155,12 @@ function Index() {
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
   const [menu, setMenu] = useState(false);
-  const [dialog, setDialog] = useState<"signin" | "about" | "faq" | null>(null);
+  const [dialog, setDialog] = useState<"signin" | "about" | "faq" | "features" | null>(null);
   const [authMode, setAuthMode] = useState<"signin" | "signup">("signin");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [userEmail, setUserEmail] = useState<string | null>(null);
+  const [userEmail, setUserEmail] = useState("");
+  const [authError, setAuthError] = useState("");
   const fileInput = useRef<HTMLInputElement>(null);
 
   function scrollTo(id: string) {
@@ -125,6 +194,17 @@ function Index() {
     }
   }
 
+  async function copyRewrite() {
+    if (!rewrite) return;
+    try {
+      await navigator.clipboard.writeText(rewrite);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setError("Could not copy to clipboard.");
+    }
+  }
+
   async function uploadFile(file: File | undefined) {
     if (!file) return;
     if (!/\.(txt|md)$/i.test(file.name)) {
@@ -138,7 +218,11 @@ function Index() {
     try {
       const content = await file.text();
       setText(limitText(content));
-      setError(content.length > MAX_CHARACTERS ? "Your file was trimmed to the 5,000 character limit." : "");
+      setError(
+        content.length > MAX_CHARACTERS
+          ? "Your file was trimmed to the 5,000 character limit."
+          : ""
+      );
       setResult(null);
       setRewrite("");
     } catch {
@@ -146,30 +230,25 @@ function Index() {
     }
   }
 
-  async function copyRewrite() {
-    if (!rewrite) return;
-    await navigator.clipboard.writeText(rewrite);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  }
-
-  function testRewriteInDetector() {
-    if (!rewrite) return;
-    setText(limitText(rewrite));
-    setResult(null);
-    setTool("detect");
-  }
-
   function handleAuthSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!email.trim()) return;
+    if (!email.trim() || !email.includes("@")) {
+      setAuthError("Please enter a valid email address.");
+      return;
+    }
+    if (password.trim().length < 6) {
+      setAuthError("Password must be at least 6 characters.");
+      return;
+    }
+    setAuthError("");
     setUserEmail(email.trim());
+    setPassword("");
     setDialog(null);
   }
 
   const navItems = [
     { label: "Home", icon: Home, action: () => scrollTo("home") },
-    { label: "Features", icon: Star, action: () => scrollTo("features") },
+    { label: "Features", icon: Star, action: () => { setDialog("features"); setMenu(false); } },
     { label: "About", icon: Info, action: () => { setDialog("about"); setMenu(false); } },
     { label: "FAQ", icon: CircleHelp, action: () => { setDialog("faq"); setMenu(false); } },
   ];
@@ -184,6 +263,7 @@ function Index() {
             <WingLogo />
             <span className="logo-divider" />
           </a>
+
           <div className="nav-links">
             {navItems.map(({ label, icon: Icon, action }) => (
               <Button key={label} variant="nav" data-active={label === "Home"} onClick={action}>
@@ -192,15 +272,28 @@ function Index() {
               </Button>
             ))}
           </div>
+
           <div className="nav-right">
             {userEmail ? (
-              <Button variant="pill" className="sign-in" onClick={() => setUserEmail(null)} title="Sign out">
+              <Button
+                variant="pill"
+                className="sign-in"
+                onClick={() => setUserEmail("")}
+                title="Click to sign out"
+              >
                 <UserRound />
                 {userEmail.split("@")[0]}
-                <LogOut className="ml-1 h-3.5 w-3.5 opacity-75" />
               </Button>
             ) : (
-              <Button variant="pill" className="sign-in" onClick={() => { setAuthMode("signin"); setDialog("signin"); }}>
+              <Button
+                variant="pill"
+                className="sign-in"
+                onClick={() => {
+                  setAuthMode("signin");
+                  setAuthError("");
+                  setDialog("signin");
+                }}
+              >
                 <UserRound />
                 Sign In
               </Button>
@@ -216,6 +309,7 @@ function Index() {
               {menu ? <X /> : <Menu />}
             </Button>
           </div>
+
           {menu && (
             <div className="mobile-menu">
               {navItems.map(({ label, icon: Icon, action }) => (
@@ -234,14 +328,16 @@ function Index() {
               tan<span>dext</span>
             </h1>
             <p className="hero-subtitle">detect ai. humanize text.</p>
-            <p className="hero-description">Check if your text is written by AI and make it sound more human — naturally.</p>
+            <p className="hero-description">
+              Check if your text is written by AI and make it sound more human — naturally.
+            </p>
             <div className="hero-actions">
               <Button variant="glow" onClick={() => scrollTo("workspace")}>
                 <Search />
                 Try It Now
                 <ArrowRight />
               </Button>
-              <Button variant="pill" onClick={() => setDialog("about")}>
+              <Button variant="pill" onClick={() => setDialog("features")}>
                 <BookOpen />
                 Learn More
               </Button>
@@ -251,115 +347,323 @@ function Index() {
         </section>
 
         <section className="workspace" id="workspace" aria-label="AI text workspace">
-<Button variant="tab" role="tab" aria-selected={tool === "detect"} data-active={tool === "detect"} onClick={() => changeTool("detect")}>
+          <div className="workspace-header">
+            <div className="workspace-tabs" role="tablist" aria-label="Text tools">
+              <Button
+                variant="tab"
+                role="tab"
+                aria-selected={tool === "detect"}
+                data-active={tool === "detect"}
+                onClick={() => changeTool("detect")}
+              >
+                <ScanSearch />
+                AI Detector
+              </Button>
+              <Button
+                variant="tab"
+                role="tab"
+                aria-selected={tool === "humanize"}
+                data-active={tool === "humanize"}
+                onClick={() => changeTool("humanize")}
+              >
+                <WandSparkles />
+                Humanizer
+              </Button>
+            </div>
+          </div>
 
-AI Detector
+          {tool === "humanize" && (
+            <div className="tone-row" aria-label="Writing tone">
+              {(["Natural", "Casual", "Academic"] as const).map((t) => (
+                <Button
+                  variant="pill"
+                  key={t}
+                  aria-pressed={tone === t}
+                  onClick={() => setTone(t)}
+                >
+                  {t}
+                </Button>
+              ))}
+            </div>
+          )}
 
-<Button variant="tab" role="tab" aria-selected={tool === "humanize"} data-active={tool === "humanize"} onClick={() => changeTool("humanize")}>
+          <div className="editor-grid">
+            <div className="input-panel">
+              <textarea
+                aria-label="Text to analyze or humanize"
+                placeholder="Paste your text here..."
+                maxLength={MAX_CHARACTERS}
+                value={text}
+                onChange={(e) => {
+                  setText(limitText(e.target.value));
+                  setError("");
+                  setResult(null);
+                  setRewrite("");
+                }}
+              />
+              <div className="input-bottom">
+                <span className="character-count">
+                  <FileText />
+                  {text.length} / 5000 characters
+                </span>
+                <Button
+                  variant="pill"
+                  className="upload-button"
+                  onClick={() => fileInput.current?.click()}
+                >
+                  <Paperclip />
+                  Upload File
+                </Button>
+                <input
+                  hidden
+                  type="file"
+                  ref={fileInput}
+                  accept=".txt,.md,text/plain,text/markdown"
+                  onChange={(e) => {
+                    void uploadFile(e.target.files?.[0]);
+                    e.target.value = "";
+                  }}
+                />
+              </div>
+            </div>
 
-Humanizer
+            <div className="run-wrapper">
+              <Button
+                variant="tool"
+                aria-label={tool === "detect" ? "Analyze text" : "Humanize text"}
+                title={tool === "detect" ? "Analyze text" : "Humanize text"}
+                disabled={busy}
+                onClick={() => void runTool()}
+              >
+                {busy ? <LoaderCircle className="animate-spin" /> : <ArrowRight />}
+              </Button>
+            </div>
 
+            <div className="output-panel" aria-live="polite">
+              {tool === "detect" && result ? (
+                <div className="result-content">
+                  <div className="result-top">
+                    <span className="result-verdict">{result.verdict}</span>
+                    <span className="result-score">{result.ai}% AI</span>
+                  </div>
+                  <div className="score-bar" role="progressbar" aria-valuenow={result.ai} aria-valuemin={0} aria-valuemax={100}>
+                    <div className="score-fill" style={{ width: `${result.ai}%` }} />
+                  </div>
+                  <div className="score-labels">
+                    <span>AI {result.ai}%</span>
+                    <span>Human {result.human}%</span>
+                  </div>
+                  <p className="result-meta">{result.source}</p>
+                  {result.sentences && result.sentences.length > 0 && (
+                    <div className="sentence-list">
+                      {result.sentences.map((s, idx) => (
+                        <div key={idx} className="sentence-item">
+                          <p>{s.text}</p>
+                          <span>{s.reason}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ) : tool === "humanize" && rewrite ? (
+                <div className="result-content">
+                  <div className="result-top">
+                    <span className="result-verdict">Humanized ({tone})</span>
+                    <Button variant="pill" size="sm" onClick={() => void copyRewrite()}>
+                      {copied ? <Check /> : <Copy />}
+                      {copied ? "Copied" : "Copy"}
+                    </Button>
+                  </div>
+                  <div className="rewrite-box">{rewrite}</div>
+                </div>
+              ) : (
+                <div className="empty-state">
+                  <div className="empty-icon">
+                    <FileCheck2 />
+                  </div>
+                  <h3>Your results will appear here</h3>
+                  <p>Paste text or upload a file to get started.</p>
+                </div>
+              )}
+            </div>
+          </div>
 
-{tool === "humanize" && (
+          {error && (
+            <p className="error-banner" role="alert">
+              {error}
+            </p>
+          )}
+        </section>
 
-{(["Natural", "Casual", "Academic"] as const).map(t => (
-<Button variant="pill" key={t} aria-pressed={tone === t} onClick={() => setTone(t)}>
-{t}
+        <section className="features-grid" id="features" aria-label="Key features">
+          {features.map(({ icon: Icon, title, text: desc }) => (
+            <article key={title} className="feature-card">
+              <div className="feature-icon">
+                <Icon />
+              </div>
+              <div>
+                <h3>{title}</h3>
+                <p>{desc}</p>
+              </div>
+            </article>
+          ))}
+        </section>
 
-))}
+        <footer className="site-footer">
+          <span className="footer-line" />
+          <p>
+            <span>tandext</span> &bull; Write Human. Stay Original.
+          </p>
+          <span className="footer-line" />
+        </footer>
+      </div>
 
-)}
-<textarea
-aria-label="Text to analyze or humanize"
-placeholder="Paste your text here..."
-maxLength={MAX_CHARACTERS}
-value={text}
-onChange={e => {
-setText(limitText(e.target.value));
-setError("");
-setResult(null);
-setRewrite("");
-}}
-/>
+      {/* Sign In / Sign Up Dialog */}
+      <Dialog open={dialog === "signin"} onOpenChange={(open) => !open && setDialog(null)}>
+        <DialogContent className="bg-[#110b22] border-purple-500/30 text-white sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-xl font-bold text-white">
+              {authMode === "signin" ? "Welcome back to tandext" : "Create your tandext account"}
+            </DialogTitle>
+            <DialogDescription className="text-purple-200/70">
+              {authMode === "signin"
+                ? "Sign in to access your private AI detection & humanization workspace."
+                : "Sign up free—no credit card required."}
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleAuthSubmit} className="space-y-4 pt-2">
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-purple-200">Email</label>
+              <input
+                type="email"
+                required
+                placeholder="you@example.com"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                className="w-full rounded-xl border border-purple-500/30 bg-[#070410] px-3.5 py-2.5 text-sm text-white placeholder:text-purple-300/40 focus:border-purple-400 focus:outline-none"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-purple-200">Password</label>
+              <input
+                type="password"
+                required
+                placeholder="••••••••"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className="w-full rounded-xl border border-purple-500/30 bg-[#070410] px-3.5 py-2.5 text-sm text-white placeholder:text-purple-300/40 focus:border-purple-400 focus:outline-none"
+              />
+            </div>
+            {authError && <p className="text-xs text-rose-400">{authError}</p>}
+            <Button type="submit" variant="glow" className="w-full justify-center">
+              <Sparkles />
+              {authMode === "signin" ? "Sign In" : "Create Account"}
+            </Button>
+            <p className="text-center text-xs text-purple-200/70">
+              {authMode === "signin" ? "Don't have an account? " : "Already have an account? "}
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthMode(authMode === "signin" ? "signup" : "signin");
+                  setAuthError("");
+                }}
+                className="font-semibold text-purple-400 hover:underline"
+              >
+                {authMode === "signin" ? "Sign Up" : "Sign In"}
+              </button>
+            </p>
+          </form>
+        </DialogContent>
+      </Dialog>
 
+      {/* Learn More / Features Dialog */}
+      <Dialog open={dialog === "features"} onOpenChange={(open) => !open && setDialog(null)}>
+        <DialogContent className="bg-[#110b22] border-purple-500/30 text-white sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="text-xl font-bold text-white">
+              How tandext Works
+            </DialogTitle>
+            <DialogDescription className="text-purple-200/70">
+              Everything you need to check AI probability and refine writing naturally.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 pt-2">
+            {features.map(({ icon: Icon, title, detail }) => (
+              <div
+                key={title}
+                className="flex items-start gap-3 rounded-xl border border-purple-500/20 bg-[#070410]/80 p-3.5"
+              >
+                <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-purple-500/20 text-purple-400">
+                  <Icon className="h-4 w-4" />
+                </div>
+                <div>
+                  <h4 className="text-sm font-semibold text-white">{title}</h4>
+                  <p className="text-xs leading-relaxed text-purple-200/75">{detail}</p>
+                </div>
+              </div>
+            ))}
+            <div className="pt-2 flex justify-end">
+              <Button
+                variant="glow"
+                onClick={() => {
+                  setDialog(null);
+                  scrollTo("workspace");
+                }}
+              >
+                Open Workspace <ArrowRight />
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
 
+      {/* About Dialog */}
+      <Dialog open={dialog === "about"} onOpenChange={(open) => !open && setDialog(null)}>
+        <DialogContent className="bg-[#110b22] border-purple-500/30 text-white sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-xl font-bold text-white">About tandext</DialogTitle>
+            <DialogDescription className="text-purple-200/70">
+              Write Human. Stay Original.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 text-sm leading-relaxed text-purple-100/85">
+            <p>
+              <strong>tandext</strong> is a fast, privacy-first text workspace built to help
+              students, writers, and creators inspect AI-generated patterns and polish drafts
+              so they read naturally.
+            </p>
+            <p>
+              Unlike tools that log or resell your drafts, tandext processes every check and
+              rewrite ephemerally—your text stays yours.
+            </p>
+          </div>
+        </DialogContent>
+      </Dialog>
 
-{text.length} / 5000 characters
-
-<Button variant="pill" className="upload-button" onClick={() => fileInput.current?.click()}>
-
-Upload File
-
-<input
-hidden
-type="file"
-ref={fileInput}
-accept=".txt,.md,text/plain,text/markdown"
-onChange={e => {
-void uploadFile(e.target.files?.[0]);
-e.target.value = "";
-}}
-/>
-
-<Button
-variant="tool"
-aria-label={tool === "detect" ? "Analyze text" : "Humanize text"}
-title={tool === "detect" ? "Analyze text" : "Humanize text"}
-disabled={busy}
-onClick={() => { void runTool(); }}
->
-{busy ?  : }
-
-{tool === "detect" && result ? (
-
-
-{result.verdict}
-{result.ai}% AI
-
-
-<span style={{ width: result.ai + "%" }} />
-
-
-AI {result.ai}%
-Human {result.human}%
-
-{result.source} · Estimates are not proof of authorship.
-
-{result.sentences.map((s, idx) => (
-<div key={idx} className={"sentence-item " + s.level}>
-{s.text}
-{s.reason}
-
-))}
-
-
-) : tool === "humanize" && rewrite ? (
-
-
-<Button variant="pill" onClick={() => { void copyRewrite(); }}>
-{copied ?  : }
-{copied ? "Copied" : "Copy Result"}
-
-
-
-Check AI Score
-
-
-{rewrite}
-
-) : (
-
-
-
-
-Your results will appear here
-Paste text or upload a file to get started.
-
-)}
-
-{error && (
-
-{error}
-
-)}
-{features.map(({ icon: Icon, title, text: desc }) => (          
+      {/* FAQ Dialog */}
+      <Dialog open={dialog === "faq"} onOpenChange={(open) => !open && setDialog(null)}>
+        <DialogContent className="bg-[#110b22] border-purple-500/30 text-white sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="text-xl font-bold text-white">
+              Frequently Asked Questions
+            </DialogTitle>
+            <DialogDescription className="text-purple-200/70">
+              Quick answers about detection, humanization, and privacy.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 pt-1 max-h-[60vh] overflow-y-auto pr-1">
+            {faqs.map(({ q, a }) => (
+              <div
+                key={q}
+                className="rounded-xl border border-purple-500/20 bg-[#070410]/80 p-3.5"
+              >
+                <h4 className="text-sm font-semibold text-white">{q}</h4>
+                <p className="mt-1 text-xs leading-relaxed text-purple-200/75">{a}</p>
+              </div>
+            ))}
+          </div>
+        </DialogContent>
+      </Dialog>
+    </main>
+  );
+}
