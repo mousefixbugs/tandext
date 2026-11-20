@@ -447,9 +447,9 @@ function Index() {
             </div>
           )}
 
-          <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] gap-4 items-stretch">
+          <div className="editor-grid">
             <div
-              className={`input-panel h-full transition-shadow duration-300 ${
+              className={`input-panel transition-shadow duration-300 ${
                 highlightInput
                   ? "ring-2 ring-purple-400 shadow-[0_0_24px_rgba(168,85,247,0.45)]"
                   : ""
@@ -494,7 +494,7 @@ function Index() {
               </div>
             </div>
 
-            <div className="flex items-center justify-center py-1 lg:py-0 lg:px-1">
+            <div className="run-wrapper">
               <Button
                 variant="tool"
                 aria-label={tool === "detect" ? "Analyze text" : "Humanize text"}
@@ -503,62 +503,50 @@ function Index() {
                 onClick={() => void runTool()}
               >
                 {busy ? (
-                  <LoaderCircle className="animate-spin" />
+                  <LoaderCircle className="loading-icon" />
                 ) : (
                   <ArrowRight />
                 )}
               </Button>
             </div>
 
-            <div
-              className="min-h-[290px] h-full rounded-2xl border border-purple-500/25 bg-[#0e091d]/85 p-5 flex flex-col justify-between"
-              aria-live="polite"
-            >
+            <div className="results-panel" aria-live="polite">
               {tool === "detect" && result ? (
-                <div className="space-y-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-medium text-white">
-                      {result.verdict}
-                    </span>
-                    <span className="text-lg font-bold text-purple-400">
-                      {result.ai}% AI
-                    </span>
+                <div className="detection-result">
+                  <div className="score-heading">
+                    <span>{result.verdict}</span>
+                    <strong>{result.ai}% AI</strong>
                   </div>
 
-                  <div className="h-2.5 w-full overflow-hidden rounded-full bg-white/10">
+                  <div className="score-bar">
                     <div
-                      className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-purple-500 transition-all duration-500"
+                      className="score-ai"
                       style={{ width: `${result.ai}%` }}
                     />
                   </div>
 
-                  <div className="flex justify-between text-xs text-white/60">
+                  <div className="score-labels">
                     <span>AI {result.ai}%</span>
                     <span>Human {result.human}%</span>
                   </div>
 
-                  <p className="text-xs text-white/45">{result.source}</p>
+                  <p className="analysis-source">{result.source}</p>
 
                   {result.sentences?.length > 0 && (
-                    <div className="max-h-48 space-y-2 overflow-y-auto pr-1">
+                    <div className="sentence-feedback">
                       {result.sentences.map((s, idx) => (
-                        <div
-                          key={idx}
-                          className="rounded-xl border border-white/10 bg-white/[0.03] p-2.5 text-xs"
-                        >
-                          <p className="text-white/90">{s.text}</p>
-                          <p className="mt-1 text-white/45">{s.note}</p>
-                        </div>
+                        <p key={idx}>
+                          {s.text}
+                          <small>{s.note}</small>
+                        </p>
                       ))}
                     </div>
                   )}
                 </div>
               ) : tool === "humanize" && rewrite ? (
-                <div className="flex h-full flex-col justify-between gap-4">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-medium text-purple-300">
-                      Humanized ({tone})
-                    </span>
+                <div className="rewrite-result">
+                  <div>{rewrite}</div>
+                  <div className="copy-row">
                     <Button
                       variant="pill"
                       size="sm"
@@ -568,61 +556,45 @@ function Index() {
                       {copied ? "Copied" : "Copy Result"}
                     </Button>
                   </div>
-                  <div className="max-h-60 overflow-y-auto whitespace-pre-wrap text-sm leading-relaxed text-white/90">
-                    {rewrite}
-                  </div>
                 </div>
               ) : (
-                <div className="flex flex-1 flex-col items-center justify-center text-center px-4 py-8">
-                  <FileCheck2 className="mb-3 h-11 w-11 text-purple-400/80" />
-                  <h2 className="text-base font-semibold text-white">
-                    Your results will appear here
-                  </h2>
-                  <p className="mt-1.5 text-xs text-white/50">
-                    Paste text or upload a file to get started.
-                  </p>
+                <div className="empty-results">
+                  <FileCheck2 className="empty-icon" />
+                  <h2>Your results will appear here</h2>
+                  <p>Paste text or upload a file to get started.</p>
                 </div>
               )}
             </div>
           </div>
 
           {error && (
-            <p className="mt-3 text-sm text-rose-400" role="alert">
+            <p className="status-message" role="alert">
               {error}
             </p>
           )}
         </section>
 
         <section
-          className="mt-10 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4"
+          className="feature-grid"
           id="features"
           aria-label="Key features"
         >
           {features.map(({ icon: Icon, title, text: body }) => (
-            <article
-              className="flex items-start gap-3.5 rounded-2xl border border-purple-500/25 bg-[#110b22]/85 p-5 transition-colors hover:border-purple-400/50"
-              key={title}
-            >
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-purple-500/15 text-purple-400">
-                <Icon className="h-5 w-5" />
-              </div>
-              <div className="min-w-0">
-                <h3 className="text-sm font-semibold text-white">{title}</h3>
-                <p className="mt-1 text-xs leading-relaxed text-white/55">
-                  {body}
-                </p>
+            <article className="feature-card" key={title}>
+              <Icon />
+              <div>
+                <h3>{title}</h3>
+                <p>{body}</p>
               </div>
             </article>
           ))}
         </section>
 
-        <footer className="mt-14 mb-8 flex items-center gap-4 text-xs text-white/50">
-          <span className="h-px flex-1 bg-white/10" />
-          <p className="shrink-0">
-            <span className="font-semibold text-purple-400">tandext</span>
-            {" • Write Human. Stay Original."}
+        <footer className="footer">
+          <p>
+            <strong>tandext</strong>
+            <em>• Write Human. Stay Original.</em>
           </p>
-          <span className="h-px flex-1 bg-white/10" />
         </footer>
       </div>
 
@@ -630,64 +602,53 @@ function Index() {
         open={dialog === "signin"}
         onOpenChange={(open) => !open && setDialog(null)}
       >
-        <DialogContent className="border-purple-500/30 bg-[#120c24] text-white sm:max-w-md">
+        <DialogContent>
           <DialogHeader>
             <DialogTitle>
               {authMode === "signin"
                 ? "Sign in to tandext"
                 : "Create your tandext account"}
             </DialogTitle>
-            <DialogDescription className="text-white/60">
+            <DialogDescription>
               {authMode === "signin"
                 ? "Access your private AI detection and humanization workspace."
                 : "Sign up free—no credit card required."}
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleAuthSubmit} className="space-y-4">
-            <div className="space-y-1.5">
-              <label className="text-xs text-white/70" htmlFor="auth-email">
-                Email
-              </label>
+            <label className="field-label">
+              <span>Email</span>
               <input
-                id="auth-email"
                 type="email"
                 required
                 placeholder="you@example.com"
                 value={authEmail}
                 onChange={(e) => setAuthEmail(e.target.value)}
-                className="w-full rounded-xl border border-purple-500/30 bg-black/40 px-3.5 py-2.5 text-sm text-white outline-none focus:border-purple-400"
+                className="modal-input"
               />
-            </div>
-            <div className="space-y-1.5">
-              <label
-                className="text-xs text-white/70"
-                htmlFor="auth-password"
-              >
-                Password
-              </label>
+            </label>
+            <label className="field-label">
+              <span>Password</span>
               <input
-                id="auth-password"
                 type="password"
                 required
                 placeholder="••••••••"
                 value={authPassword}
                 onChange={(e) => setAuthPassword(e.target.value)}
-                className="w-full rounded-xl border border-purple-500/30 bg-black/40 px-3.5 py-2.5 text-sm text-white outline-none focus:border-purple-400"
+                className="modal-input"
               />
-            </div>
-            {authNotice && (
-              <p className="text-xs text-rose-400">{authNotice}</p>
-            )}
+            </label>
+            {authNotice && <p className="status-message">{authNotice}</p>}
             <Button type="submit" variant="glow" className="w-full">
               {authMode === "signin" ? "Sign In" : "Create Account"}
             </Button>
-            <p className="text-center text-xs text-white/60">
+            <p className="modal-note text-center">
               {authMode === "signin" ? (
                 <>
                   Don&apos;t have an account?{" "}
                   <button
                     type="button"
-                    className="text-purple-400 underline hover:text-purple-300"
+                    className="text-purple-400 underline"
                     onClick={() => {
                       setAuthMode("signup");
                       setAuthNotice("");
@@ -701,7 +662,7 @@ function Index() {
                   Already have an account?{" "}
                   <button
                     type="button"
-                    className="text-purple-400 underline hover:text-purple-300"
+                    className="text-purple-400 underline"
                     onClick={() => {
                       setAuthMode("signin");
                       setAuthNotice("");
@@ -720,10 +681,10 @@ function Index() {
         open={dialog === "learn"}
         onOpenChange={(open) => !open && setDialog(null)}
       >
-        <DialogContent className="border-purple-500/30 bg-[#120c24] text-white sm:max-w-lg">
+        <DialogContent>
           <DialogHeader>
             <DialogTitle>How tandext Works</DialogTitle>
-            <DialogDescription className="text-white/60">
+            <DialogDescription>
               Two purpose-built writing tools in one private workspace.
             </DialogDescription>
           </DialogHeader>
@@ -738,7 +699,7 @@ function Index() {
                 </div>
                 <div>
                   <h4 className="text-sm font-medium text-white">{title}</h4>
-                  <p className="mt-0.5 text-xs text-white/65">{detail}</p>
+                  <p className="dialog-body mt-0.5 text-xs">{detail}</p>
                 </div>
               </div>
             ))}
@@ -756,14 +717,14 @@ function Index() {
         open={dialog === "about"}
         onOpenChange={(open) => !open && setDialog(null)}
       >
-        <DialogContent className="border-purple-500/30 bg-[#120c24] text-white sm:max-w-md">
+        <DialogContent>
           <DialogHeader>
             <DialogTitle>About tandext</DialogTitle>
-            <DialogDescription className="text-white/60">
+            <DialogDescription>
               Write Human. Stay Original.
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-3 text-sm text-white/75">
+          <div className="dialog-body space-y-3">
             <p>
               tandext helps writers, students, and editors check drafts for
               robotic AI phrasing and polish them into natural, authentic prose.
@@ -781,10 +742,10 @@ function Index() {
         open={dialog === "faq"}
         onOpenChange={(open) => !open && setDialog(null)}
       >
-        <DialogContent className="border-purple-500/30 bg-[#120c24] text-white sm:max-w-lg">
+        <DialogContent>
           <DialogHeader>
             <DialogTitle>Frequently Asked Questions</DialogTitle>
-            <DialogDescription className="text-white/60">
+            <DialogDescription>
               Quick answers about AI detection, tones, and privacy.
             </DialogDescription>
           </DialogHeader>
@@ -795,9 +756,7 @@ function Index() {
                 className="rounded-xl border border-purple-500/20 bg-white/[0.03] p-3.5"
               >
                 <h4 className="text-sm font-medium text-white">{q}</h4>
-                <p className="mt-1 text-xs leading-relaxed text-white/65">
-                  {a}
-                </p>
+                <p className="dialog-body mt-1 text-xs">{a}</p>
               </div>
             ))}
           </div>
