@@ -295,13 +295,20 @@ function Index() {
       <Aurora />
       <Aurora bottom />
       <div className="page-container">
-        <nav className="navbar" aria-label="Main navigation">
-          <a href="#home" className="logo-wrap" aria-label="tandext home">
+        <nav
+          className="navbar relative z-40 mb-6 flex items-center justify-between rounded-2xl border border-purple-500/25 bg-[#110b22]/85 px-4 py-2.5 backdrop-blur-md"
+          aria-label="Main navigation"
+        >
+          <a
+            href="#home"
+            className="logo-wrap flex items-center gap-3"
+            aria-label="tandext home"
+          >
             <WingLogo />
-            <span className="logo-divider" />
+            <span className="logo-divider h-5 w-px bg-white/15" />
           </a>
 
-          <div className="nav-links">
+          <div className="nav-links hidden md:flex items-center gap-1.5">
             {navItems.map(({ label, icon: Icon, action }) => (
               <Button
                 key={label}
@@ -315,7 +322,7 @@ function Index() {
             ))}
           </div>
 
-          <div className="nav-right">
+          <div className="nav-right flex items-center gap-2">
             {userEmail ? (
               <Button
                 variant="pill"
@@ -346,7 +353,7 @@ function Index() {
             <Button
               variant="ghost"
               size="icon"
-              className="mobile-toggle"
+              className="mobile-toggle md:hidden"
               aria-label={menu ? "Close menu" : "Open menu"}
               aria-expanded={menu}
               onClick={() => setMenu(!menu)}
@@ -356,7 +363,7 @@ function Index() {
           </div>
 
           {menu && (
-            <div className="mobile-menu">
+            <div className="mobile-menu absolute left-0 right-0 top-full mt-2 flex flex-col gap-1 rounded-2xl border border-purple-500/25 bg-[#110b22]/95 p-3 backdrop-blur-md md:hidden">
               {navItems.map(({ label, icon: Icon, action }) => (
                 <Button key={label} variant="nav" onClick={action}>
                   <Icon />
