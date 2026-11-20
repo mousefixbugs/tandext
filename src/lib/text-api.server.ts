@@ -22,6 +22,14 @@ async function readBody(request: Request) {
 }
 
 export async function handleHumanize(request: Request, key: string | undefined): Promise<Response> {
+  try {
+    return await humanize(request, key);
+  } catch {
+    return json({ error: "Humanization couldn't complete. Please try again." }, 500);
+  }
+}
+
+async function humanize(request: Request, key: string | undefined): Promise<Response> {
   const body = await readBody(request);
   if (body instanceof Response) return body;
   const parsed = rewriteSchema.safeParse(body);
@@ -47,6 +55,14 @@ export async function handleHumanize(request: Request, key: string | undefined):
 }
 
 export async function handleDetect(request: Request, token: string | undefined): Promise<Response> {
+  try {
+    return await detect(request, token);
+  } catch {
+    return json({ error: "Detection couldn't complete. Please try again." }, 500);
+  }
+}
+
+async function detect(request: Request, token: string | undefined): Promise<Response> {
   const body = await readBody(request);
   if (body instanceof Response) return body;
   const parsed = detectionSchema.safeParse(body);

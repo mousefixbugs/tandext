@@ -44,9 +44,9 @@ Enable the values for Production and Preview, then redeploy. Keys configured in
 Lovable Cloud are not automatically copied into Vercel. Keep these server-only;
 never prefix them with `VITE_` or commit their values.
 
-The root `api/*.ts` files are standalone Vercel Node function adapters; the
-TanStack routes expose the same shared handlers in development and Nitro’s
-Vercel deployment output. Both accept POST JSON: `{ text, tone }` for humanizing
+The `src/routes/api/*.ts` TanStack Start server routes are the sole endpoint
+entrypoints in development and Nitro’s Vercel deployment output; do not add
+duplicate root `api/*.ts` functions. Both accept POST JSON: `{ text, tone }` for humanizing
 and `{ text }` for detecting. Humanization returns `{ text }`; detection returns
 AI/human percentages, sentence feedback, and the estimate source.
 
@@ -55,6 +55,8 @@ are absent or the provider fails. Its local score uses sentence-length burstines
 and lexical variety, not model-based perplexity; it is not proof of authorship.
 Missing Gemini credentials produce a temporary-unavailability message, not a
 fake rewrite. Writing is never persisted and responses are not cached.
+Request parsing, provider failures, and route execution errors return JSON
+responses, including errors; visiting either endpoint with GET returns JSON 405.
 
 Before opening to heavy public traffic, configure Vercel Firewall rate limiting
 for POST requests to these endpoints and provider quota limits. Origin checks

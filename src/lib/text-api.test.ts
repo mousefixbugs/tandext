@@ -52,4 +52,33 @@ describe("server provider rules", () => {
     const req = request({ text: sample }); req.headers.set("origin", "https://other.example");
     expect((await handleDetect(req, undefined)).status).toBe(403);
   });
+  it.each([handleDetect, handleHumanize])("returns JSON when reading the request body throws", async handler => {
+    const req = request({ text: sample, tone: "Natural" });
+    vi.spyOn(req, "text").mockRejectedValue(new Error("Unreadable request body"));
+    const response = await handler(req, "test-credential");
+    expect(response.status).toBe(500);
+    expect(response.headers.get("content-type")).toContain("application/json");
+    expect(await response.json()).toHaveProperty("error");
+  });
+  it.each([handleDetect, handleHumanize])("returns JSON for malformed request JSON", async handler => {
+    const req = new Request("https://tandext.example/api/detect", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{" });
+    const response = await handler(req, "test-credential");
+    expect(response.status).toBe(400);
+    expect(response.headers.get("content-type")).toContain("application/json");
+    expect(await response.json()).toEqual({ error: "Invalid JSON." });
+  });
+  it("returns JSON when Gemini throws instead of a response", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("Provider offline")));
+    const response = await handleHumanize(request({ text: sample, tone: "Natural" }), "test-key");
+    expect(response.status).toBe(502);
+    expect(response.headers.get("content-type")).toContain("application/json");
+    expect(await response.json()).toHaveProperty("error");
+  });
+  it("falls back when the remote detector returns non-JSON", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("A server error has occurred")));
+    const response = await handleDetect(request({ text: sample }), "test-token");
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toContain("application/json");
+    expect(await response.json()).toEqual({ ...analyzeText(sample), source: "Local estimate · remote detector unavailable" });
+  });
 });
