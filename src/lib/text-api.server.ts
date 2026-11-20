@@ -127,13 +127,13 @@ async function humanize(request: Request, key: string | undefined): Promise<Resp
   const errors: string[] = [];
 
   if (geminiKey) {
-    const g25 = await callGemini("gemini-2.5-flash", geminiKey, systemPrompt, parsed.data.text);
-    if (g25.text) return json({ text: g25.text });
-    if (g25.error) errors.push(g25.error);
+    const g3 = await callGemini("gemini-3-flash-preview", geminiKey, systemPrompt, parsed.data.text);
+    if (g3.text) return json({ text: g3.text });
+    if (g3.error) errors.push(g3.error);
 
-    const g20 = await callGemini("gemini-2.0-flash", geminiKey, systemPrompt, parsed.data.text);
-    if (g20.text) return json({ text: g20.text });
-    if (g20.error) errors.push(g20.error);
+    const g3Lite = await callGemini("gemini-3.1-flash-lite-preview", geminiKey, systemPrompt, parsed.data.text);
+    if (g3Lite.text) return json({ text: g3Lite.text });
+    if (g3Lite.error) errors.push(g3Lite.error);
   }
 
   if (groqKey) {
@@ -179,5 +179,6 @@ async function detect(request: Request, token: string | undefined): Promise<Resp
     return json({ ...local, ai, human: 100 - ai, source: "Hugging Face · RoBERTa" });
   } catch { return json({ ...local, source: "Local estimate · remote detector unavailable" }); }
 }
+
 
 
