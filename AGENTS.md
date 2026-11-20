@@ -33,3 +33,5 @@ use the editor.
 - Keep browser-safe text analysis and provider adapters in `src/lib/text-tools.ts` so the workspace rules can be tested independently.
 - Use the global semantic theme and shared button variants for the screenshot-driven UI so controls and responsive layouts remain consistent.
 - Never persist writing; optional user-provided provider keys are saved only with explicit device-storage consent.
+- Keep shared validated provider handlers server-only; Vercel entrypoints and TanStack preview routes call the same handlers to avoid divergent behavior.
+- Use the Nitro Vercel preset only in Vercel CI so Lovable preview and publishing retain their managed deployment target.

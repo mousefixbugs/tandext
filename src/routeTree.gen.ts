@@ -10,33 +10,53 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as ApiDetectRouteImport } from './routes/api/detect'
+import { Route as ApiHumanizeRouteImport } from './routes/api/humanize'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiDetectRoute = ApiDetectRouteImport.update({
+  id: '/api/detect',
+  path: '/api/detect',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiHumanizeRoute = ApiHumanizeRouteImport.update({
+  id: '/api/humanize',
+  path: '/api/humanize',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/api/detect': typeof ApiDetectRoute
+  '/api/humanize': typeof ApiHumanizeRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/api/detect': typeof ApiDetectRoute
+  '/api/humanize': typeof ApiHumanizeRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/api/detect': typeof ApiDetectRoute
+  '/api/humanize': typeof ApiHumanizeRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/'
+  fullPaths: '/' | '/api/detect' | '/api/humanize'
   fileRoutesByTo: FileRoutesByTo
-  to: '/'
-  id: '__root__' | '/'
+  to: '/' | '/api/detect' | '/api/humanize'
+  id: '__root__' | '/' | '/api/detect' | '/api/humanize'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  ApiDetectRoute: typeof ApiDetectRoute
+  ApiHumanizeRoute: typeof ApiHumanizeRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -48,11 +68,27 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/detect': {
+      id: '/api/detect'
+      path: '/api/detect'
+      fullPath: '/api/detect'
+      preLoaderRoute: typeof ApiDetectRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/humanize': {
+      id: '/api/humanize'
+      path: '/api/humanize'
+      fullPath: '/api/humanize'
+      preLoaderRoute: typeof ApiHumanizeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  ApiDetectRoute: ApiDetectRoute,
+  ApiHumanizeRoute: ApiHumanizeRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

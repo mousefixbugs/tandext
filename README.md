@@ -27,3 +27,35 @@ npm run dev
 - TypeScript
 - React
 - Tailwind CSS
+
+## Deploy tandext on Vercel
+
+Import the repository into Vercel. Use `bun run build` as the build command;
+the Vercel CI flag selects Nitro’s `vercel` preset and generates `.vercel/output`
+with SSR, assets, and the `/api/humanize` and `/api/detect` server endpoints.
+Do not override the output directory to `dist` or add an SPA catch-all rewrite.
+
+In Vercel → Project → Settings → Environment Variables, configure:
+
+- `GEMINI_API_KEY`: required for humanization, from https://aistudio.google.com/apikey.
+- `HF_TOKEN`: optional Hugging Face token with inference access, from https://huggingface.co/settings/tokens.
+
+Enable the values for Production and Preview, then redeploy. Keys configured in
+Lovable Cloud are not automatically copied into Vercel. Keep these server-only;
+never prefix them with `VITE_` or commit their values.
+
+The root `api/*.ts` files are standalone Vercel Node function adapters; the
+TanStack routes expose the same shared handlers in development and Nitro’s
+Vercel deployment output. Both accept POST JSON: `{ text, tone }` for humanizing
+and `{ text }` for detecting. Humanization returns `{ text }`; detection returns
+AI/human percentages, sentence feedback, and the estimate source.
+
+No visitor keys or account are required. Detection falls back when credentials
+are absent or the provider fails. Its local score uses sentence-length burstiness
+and lexical variety, not model-based perplexity; it is not proof of authorship.
+Missing Gemini credentials produce a temporary-unavailability message, not a
+fake rewrite. Writing is never persisted and responses are not cached.
+
+Before opening to heavy public traffic, configure Vercel Firewall rate limiting
+for POST requests to these endpoints and provider quota limits. Origin checks
+and input bounds are included but do not replace distributed abuse protection.

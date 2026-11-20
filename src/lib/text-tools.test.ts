@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { analyzeText, limitText, humanizeText } from "./text-tools";
 
 describe("workspace rules", () => {
@@ -10,5 +10,11 @@ describe("workspace rules", () => {
     expect(result.ai + result.human).toBe(100);
     expect(result.feedback).toHaveLength(3);
   });
-  it("requires a Gemini key before rewriting", async () => { await expect(humanizeText("Hello", "Natural", "")).rejects.toThrow("API key"); });
+  afterEach(() => vi.unstubAllGlobals());
+  it("rewrites through the app endpoint without a visitor key", async () => {
+    const fetcher = vi.fn().mockResolvedValue(Response.json({ text: "Hello there" }));
+    vi.stubGlobal("fetch", fetcher);
+    expect(await humanizeText("Hello", "Natural")).toBe("Hello there");
+    expect(fetcher).toHaveBeenCalledWith("/api/humanize", expect.objectContaining({ body: JSON.stringify({ text: "Hello", tone: "Natural" }) }));
+  });
 });
