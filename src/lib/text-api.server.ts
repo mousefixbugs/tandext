@@ -5,6 +5,7 @@ import { analyzeText, MAX_CHARACTERS } from "./text-tools";
 const textSchema = z.string().min(1).max(MAX_CHARACTERS).refine(value => value.trim().length > 0);
 const detectionSchema = z.object({ text: textSchema });
 const rewriteSchema = detectionSchema.extend({ tone: z.enum(["Natural", "Casual", "Academic"]) });
+
 const geminiResponse = z.object({
   candidates: z.array(
     z.object({
@@ -14,6 +15,7 @@ const geminiResponse = z.object({
     })
   ).optional(),
 });
+
 const groqResponse = z.object({
   choices: z.array(
     z.object({
@@ -21,12 +23,15 @@ const groqResponse = z.object({
     })
   ).optional(),
 });
+
 const scoresSchema = z.array(z.object({ label: z.string(), score: z.number().min(0).max(1) }));
+
 const sentenceEvalSchema = z.object({
   text: z.string(),
   aiScore: z.number().min(0).max(100),
   note: z.string(),
 });
+
 const aiJudgeSchema = z.object({
   aiScore: z.number().min(0).max(100),
   summary: z.string(),
@@ -46,7 +51,7 @@ function postJson(
   path: string,
   headers: Record<string, string>,
   payload: unknown,
-  timeoutMs = 35000
+  timeoutMs = 25000
 ): Promise<{ status: number; body: string }> {
   return new Promise((resolve, reject) => {
     const data = JSON.stringify(payload);
@@ -99,7 +104,11 @@ function splitParagraphs(text: string): string[] {
     .filter(p => p.length > 0);
 }
 
-function buildHumanizePrompt(tone: "Natural" | "Casual" | "Academic", targetWords: number, isRetry = false): string {
+function buildHumanizePrompt(
+  tone: "Natural" | "Casual" | "Academic",
+  targetWords: number,
+  options: { isRetry?: boolean; auditNote?: string } = {}
+): string {
   const minWords = Math.max(4, Math.round(targetWords * 0.94));
   const maxWords = Math.max(8, Math.round(targetWords * 1.16));
 
@@ -121,13 +130,25 @@ function buildHumanizePrompt(tone: "Natural" | "Casual" | "Academic", targetWord
     "6. OUTPUT FORMAT: Return ONLY the rewritten text—no title, no intro, no bullet notes, and no quotation marks.",
   ];
 
-  if (isRetry) {
+  if (options.isRetry) {
     rules.push(
-      "CRITICAL CORRECTION: Your previous draft was too short. Expand every point fully so your output is strictly between " +
+      "CRITICAL LENGTH CORRECTION: Your previous draft was too short. Expand every point fully so your output is strictly between " +
         minWords +
         " and " +
         maxWords +
         " words while keeping natural human rhythm."
+    );
+  }
+
+  if (options.auditNote) {
+    rules.push(
+      "CRITICAL HUMANIZATION POLISH: An AI detector flagged this draft (" +
+        options.auditNote +
+        "). Break up uniform sentence cadences, use more direct active verbs, vary sentence openings, and eliminate any remaining robotic phrasing while staying within " +
+        minWords +
+        " to " +
+        maxWords +
+        " words."
     );
   }
 
@@ -147,7 +168,8 @@ async function callGemini(
   apiKey: string,
   systemPrompt: string,
   userText: string,
-  temperature = 1.0
+  temperature = 1.0,
+  timeoutMs = 24000
 ): Promise<{ text?: string; error?: string }> {
   try {
     const path = "/v1beta/models/" + model + ":generateContent?key=" + encodeURIComponent(apiKey);
@@ -160,7 +182,7 @@ async function callGemini(
         topP: 0.96,
       },
     };
-    const res = await postJson(GEMINI_HOST, path, {}, bodyPayload, 35000);
+    const res = await postJson(GEMINI_HOST, path, {}, bodyPayload, timeoutMs);
     if (res.status < 200 || res.status >= 300) {
       return { error: "Gemini " + model + " (" + res.status + "): " + res.body.slice(0, 140) };
     }
@@ -177,7 +199,8 @@ async function callGroq(
   apiKey: string,
   systemPrompt: string,
   userText: string,
-  temperature = 0.95
+  temperature = 0.95,
+  timeoutMs = 24000
 ): Promise<{ text?: string; error?: string }> {
   try {
     const res = await postJson(
@@ -193,7 +216,7 @@ async function callGroq(
         temperature,
         max_tokens: 8192,
       },
-      35000
+      timeoutMs
     );
     if (res.status < 200 || res.status >= 300) {
       return { error: "Groq (" + res.status + "): " + res.body.slice(0, 140) };
@@ -211,10 +234,10 @@ async function generateRewriteOnce(
   groqKey: string,
   tone: "Natural" | "Casual" | "Academic",
   paragraph: string,
-  isRetry: boolean
+  options: { isRetry?: boolean; auditNote?: string } = {}
 ): Promise<{ text?: string; errors: string[] }> {
   const words = countWords(paragraph);
-  const systemPrompt = buildHumanizePrompt(tone, words, isRetry);
+  const systemPrompt = buildHumanizePrompt(tone, words, options);
   const errors: string[] = [];
 
   if (geminiKey) {
@@ -243,13 +266,12 @@ async function humanizeParagraph(
   paragraph: string
 ): Promise<{ text?: string; errors: string[] }> {
   const originalWords = countWords(paragraph);
-  const first = await generateRewriteOnce(geminiKey, groqKey, tone, paragraph, false);
+  const first = await generateRewriteOnce(geminiKey, groqKey, tone, paragraph, {});
   if (!first.text) return first;
 
   const firstWords = countWords(first.text);
-  // If a paragraph is >= 25 words and came back shorter than 85% of original length, retry once to enforce full length
   if (originalWords >= 25 && firstWords < Math.round(originalWords * 0.85)) {
-    const second = await generateRewriteOnce(geminiKey, groqKey, tone, paragraph, true);
+    const second = await generateRewriteOnce(geminiKey, groqKey, tone, paragraph, { isRetry: true });
     if (second.text && countWords(second.text) > firstWords) {
       return { text: second.text, errors: second.errors };
     }
@@ -288,7 +310,23 @@ async function humanize(request: Request, key: string | undefined): Promise<Resp
     }
   }
 
-  return json({ text: rewrittenParts.join("\n\n") });
+  let finalDraft = rewrittenParts.join("\n\n");
+
+  try {
+    const audit = await detectWithLLM(geminiKey, groqKey, finalDraft, 12000);
+    if (audit && audit.ai >= 35) {
+      const polished = await generateRewriteOnce(geminiKey, groqKey, parsed.data.tone, finalDraft, {
+        auditNote: audit.summary,
+      });
+      if (polished.text && countWords(polished.text) >= Math.round(countWords(finalDraft) * 0.85)) {
+        finalDraft = polished.text;
+      }
+    }
+  } catch {
+    // Keep pass-1 draft if verification times out
+  }
+
+  return json({ text: finalDraft });
 }
 
 export async function handleDetect(request: Request, token: string | undefined): Promise<Response> {
@@ -300,28 +338,47 @@ export async function handleDetect(request: Request, token: string | undefined):
 }
 
 async function queryHuggingFaceDetector(modelPath: string, hfToken: string, text: string): Promise<number | null> {
-  const res = await postJson(
-    HF_HOST,
-    modelPath,
-    { Authorization: "Bearer " + hfToken, "x-wait-for-model": "true" },
-    { inputs: text.slice(0, 1800) },
-    20000
-  );
-  if (res.status < 200 || res.status >= 300) return null;
-  const payload: unknown = JSON.parse(res.body);
-  const firstItem = Array.isArray(payload) ? payload.at(0) : payload;
-  const rows = scoresSchema.parse(Array.isArray(firstItem) ? firstItem : payload);
-  const fake = rows.find(row => /^(fake|ai|ai-generated|chatgpt|label_1)$/i.test(row.label));
-  const real = rows.find(row => /^(real|human|label_0)$/i.test(row.label));
-  if (fake) return Math.round(fake.score * 100);
-  if (real) return Math.round((1 - real.score) * 100);
+  try {
+    const res = await postJson(
+      HF_HOST,
+      modelPath,
+      { Authorization: "Bearer " + hfToken, "x-wait-for-model": "true" },
+      { inputs: text.slice(0, 1800) },
+      12000
+    );
+    if (res.status < 200 || res.status >= 300) return null;
+    const payload: unknown = JSON.parse(res.body);
+    const firstItem = Array.isArray(payload) ? payload.at(0) : payload;
+    const rows = scoresSchema.parse(Array.isArray(firstItem) ? firstItem : payload);
+    const fake = rows.find(row => /^(fake|ai|ai-generated|chatgpt|label_1)$/i.test(row.label));
+    const real = rows.find(row => /^(real|human|label_0)$/i.test(row.label));
+    if (fake) return Math.round(fake.score * 100);
+    if (real) return Math.round((1 - real.score) * 100);
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+async function runHuggingFaceEnsemble(hfToken: string, text: string): Promise<{ score: number; label: string } | null> {
+  const models = [
+    { path: "/hf-inference/models/openai-community/roberta-base-openai-detector", label: "Hugging Face · RoBERTa" },
+    { path: "/hf-inference/models/Hello-SimpleAI/chatgpt-detector-roberta", label: "Hugging Face · ChatGPT Detector" },
+  ];
+  for (const model of models) {
+    const score = await queryHuggingFaceDetector(model.path, hfToken, text);
+    if (score !== null) {
+      return { score, label: model.label };
+    }
+  }
   return null;
 }
 
 async function detectWithLLM(
   geminiKey: string,
   groqKey: string,
-  text: string
+  text: string,
+  timeoutMs = 18000
 ): Promise<{ ai: number; summary: string; sentences?: Array<{ text: string; aiScore: number; note: string }> } | null> {
   const judgePrompt = [
     "You are an expert forensic AI writing detector. Evaluate whether the submitted text is raw LLM output, lightly edited AI text, or authentic human writing.",
@@ -335,16 +392,16 @@ async function detectWithLLM(
   let rawText: string | undefined;
 
   if (geminiKey) {
-    const res = await callGemini("gemini-3-flash-preview", geminiKey, judgePrompt, text, 0.1);
+    const res = await callGemini("gemini-3-flash-preview", geminiKey, judgePrompt, text, 0.1, timeoutMs);
     rawText = res.text;
     if (!rawText) {
-      const lite = await callGemini("gemini-3.1-flash-lite-preview", geminiKey, judgePrompt, text, 0.1);
+      const lite = await callGemini("gemini-3.1-flash-lite-preview", geminiKey, judgePrompt, text, 0.1, timeoutMs);
       rawText = lite.text;
     }
   }
 
   if (!rawText && groqKey) {
-    const gr = await callGroq(groqKey, judgePrompt, text, 0.1);
+    const gr = await callGroq(groqKey, judgePrompt, text, 0.1, timeoutMs);
     rawText = gr.text;
   }
 
@@ -355,8 +412,9 @@ async function detectWithLLM(
     const end = rawText.lastIndexOf("}");
     if (start === -1 || end === -1 || end <= start) return null;
     const parsed = aiJudgeSchema.parse(JSON.parse(rawText.slice(start, end + 1)));
+    const clampedScore = Math.max(0, Math.min(100, Math.round(parsed.aiScore)));
     return {
-      ai: Math.round(parsed.aiScore),
+      ai: clampedScore,
       summary: parsed.summary,
       sentences: parsed.sentences,
     };
@@ -376,58 +434,41 @@ async function detect(request: Request, token: string | undefined): Promise<Resp
   const geminiKey = (process.env.GEMINI_API_KEY || "").trim();
   const groqKey = (process.env.GROQ_API_KEY || "").trim();
 
-  let hfScore: number | null = null;
-  let hfLabel = "";
+  const [hfOutcome, judgeOutcome] = await Promise.allSettled([
+    hfToken ? runHuggingFaceEnsemble(hfToken, parsed.data.text) : Promise.resolve(null),
+    geminiKey || groqKey ? detectWithLLM(geminiKey, groqKey, parsed.data.text, 18000) : Promise.resolve(null),
+  ]);
 
-  if (hfToken) {
-    try {
-      const models = [
-        { path: "/hf-inference/models/openai-community/roberta-base-openai-detector", label: "Hugging Face · RoBERTa" },
-        { path: "/hf-inference/models/Hello-SimpleAI/chatgpt-detector-roberta", label: "Hugging Face · ChatGPT Detector" },
-      ];
-      for (const model of models) {
-        const score = await queryHuggingFaceDetector(model.path, hfToken, parsed.data.text);
-        if (score !== null) {
-          hfScore = score;
-          hfLabel = model.label;
-          break;
-        }
-      }
-    } catch {
-      // fall through to neural linguistic judge
-    }
-  }
+  const hfResult = hfOutcome.status === "fulfilled" ? hfOutcome.value : null;
+  const judge = judgeOutcome.status === "fulfilled" ? judgeOutcome.value : null;
 
-  if (geminiKey || groqKey) {
-    const judge = await detectWithLLM(geminiKey, groqKey, parsed.data.text);
-    if (judge) {
-      const finalAi = hfScore !== null ? Math.round(hfScore * 0.45 + judge.ai * 0.55) : judge.ai;
-      const verdict =
-        finalAi >= 65 ? "Likely AI-written" : finalAi >= 35 ? "Mixed / Edited" : "Likely Human-written";
-      const mappedSentences =
-        judge.sentences && judge.sentences.length > 0
-          ? judge.sentences.map(s => ({
-              text: s.text,
-              ai: Math.round(s.aiScore),
-              note: s.note,
-            }))
-          : local.sentences;
-
-      return json({
-        ...local,
-        ai: finalAi,
-        human: 100 - finalAi,
-        verdict,
-        sentences: mappedSentences,
-        source: hfScore !== null ? hfLabel + " + Tandext Neural Judge" : "Tandext Neural Detector · " + judge.summary,
-      });
-    }
-  }
-
-  if (hfScore !== null) {
+  if (judge) {
+    const finalAi = hfResult !== null ? Math.round(hfResult.score * 0.45 + judge.ai * 0.55) : judge.ai;
     const verdict =
-      hfScore >= 65 ? "Likely AI-written" : hfScore >= 35 ? "Mixed / Edited" : "Likely Human-written";
-    return json({ ...local, ai: hfScore, human: 100 - hfScore, verdict, source: hfLabel });
+      finalAi >= 65 ? "Likely AI-written" : finalAi >= 35 ? "Mixed / Edited" : "Likely Human-written";
+    const mappedSentences =
+      judge.sentences && judge.sentences.length > 0
+        ? judge.sentences.map(s => ({
+            text: s.text,
+            ai: Math.max(0, Math.min(100, Math.round(s.aiScore))),
+            note: s.note,
+          }))
+        : local.sentences;
+
+    return json({
+      ...local,
+      ai: finalAi,
+      human: 100 - finalAi,
+      verdict,
+      sentences: mappedSentences,
+      source: hfResult !== null ? hfResult.label + " + Tandext Neural Judge" : "Tandext Neural Detector · " + judge.summary,
+    });
+  }
+
+  if (hfResult !== null) {
+    const verdict =
+      hfResult.score >= 65 ? "Likely AI-written" : hfResult.score >= 35 ? "Mixed / Edited" : "Likely Human-written";
+    return json({ ...local, ai: hfResult.score, human: 100 - hfResult.score, verdict, source: hfResult.label });
   }
 
   return json({ ...local, source: "Local estimate · remote detector unavailable" });
