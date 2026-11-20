@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useRef, useState, type FormEvent } from "react";
+import { useRef, useState } from "react";
 import {
   ArrowRight,
   BookOpen,
@@ -173,22 +173,45 @@ function Index() {
   const fileInput = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
-  function openWorkspace() {
+  function unlockBodyScroll() {
+    document.body.style.overflow = "";
+    document.body.style.pointerEvents = "";
+    document.documentElement.style.overflow = "";
+  }
+
+  function closeDialog() {
     setDialog(null);
+    window.setTimeout(unlockBodyScroll, 0);
+    window.setTimeout(unlockBodyScroll, 250);
+  }
+
+  function openWorkspace() {
+    closeDialog();
     setMenu(false);
     setHighlightInput(true);
-    window.requestAnimationFrame(() => {
+    window.setTimeout(() => {
+      unlockBodyScroll();
       document
         .getElementById("workspace")
-        ?.scrollIntoView({ behavior: "smooth", block: "center" });
+        ?.scrollIntoView({ behavior: "smooth", block: "nearest" });
       textareaRef.current?.focus({ preventScroll: true });
-    });
-    window.setTimeout(() => setHighlightInput(false), 1200);
+    }, 180);
+    window.setTimeout(() => setHighlightInput(false), 1400);
   }
 
   function scrollTo(id: string) {
-    document.getElementById(id)?.scrollIntoView({ behavior: "smooth" });
+    closeDialog();
     setMenu(false);
+    window.setTimeout(() => {
+      unlockBodyScroll();
+      if (id === "home") {
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      } else {
+        document
+          .getElementById(id)
+          ?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
+    }, 80);
   }
 
   function changeTool(next: "detect" | "humanize") {
@@ -251,13 +274,13 @@ function Index() {
     try {
       await navigator.clipboard.writeText(rewrite);
       setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
+      setTimeout(() => setCopied(false), 2000);
     } catch {
       setError("Could not copy to clipboard.");
     }
   }
 
-  function handleAuthSubmit(e: FormEvent<HTMLFormElement>) {
+  function handleAuthSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!authEmail.trim() || !authPassword.trim()) {
       setAuthNotice("Please enter your email and password.");
@@ -266,7 +289,7 @@ function Index() {
     setUserEmail(authEmail.trim());
     setAuthNotice("");
     setAuthPassword("");
-    setDialog(null);
+    closeDialog();
   }
 
   const navItems = [
@@ -291,12 +314,24 @@ function Index() {
   ];
 
   return (
-    <main className="site" id="home">
+    <main className="site" id="home" style={{ overflowY: "auto" }}>
       <Aurora />
       <Aurora bottom />
       <div className="page-container">
-        <nav className="navbar" aria-label="Main navigation">
-          <a href="#home" className="logo-wrap" aria-label="tandext home">
+        <nav
+          className="navbar"
+          aria-label="Main navigation"
+          style={{ position: "sticky", top: 16, zIndex: 40 }}
+        >
+          <a
+            href="#home"
+            className="logo-wrap"
+            aria-label="tandext home"
+            onClick={(e) => {
+              e.preventDefault();
+              scrollTo("home");
+            }}
+          >
             <WingLogo />
             <span className="logo-divider" />
           </a>
@@ -386,7 +421,7 @@ function Index() {
               <Button
                 variant="pill"
                 onClick={() => {
-                  scrollTo("features");
+                  setMenu(false);
                   setDialog("learn");
                 }}
               >
@@ -449,15 +484,11 @@ function Index() {
 
           <div className="editor-grid">
             <div
-              className="input-panel"
-              style={
+              className={`input-panel ${
                 highlightInput
-                  ? {
-                      borderColor: "var(--primary)",
-                      boxShadow: "0 0 22px oklch(.58 .3 298 / .45)",
-                    }
-                  : undefined
-              }
+                  ? "ring-2 ring-purple-400 shadow-[0_0_24px_rgba(168,85,247,0.45)]"
+                  : ""
+              }`}
             >
               <textarea
                 ref={textareaRef}
@@ -521,7 +552,7 @@ function Index() {
                     <span>{result.verdict}</span>
                     <strong>{result.ai}% AI</strong>
                   </div>
-                  <div className="score-bar" role="presentation">
+                  <div className="score-bar">
                     <div
                       className="score-ai"
                       style={{ width: `${result.ai}%` }}
@@ -532,7 +563,7 @@ function Index() {
                     <span>Human {result.human}%</span>
                   </div>
                   <p className="analysis-source">{result.source}</p>
-                  {result.sentences.length > 0 && (
+                  {result.sentences?.length > 0 && (
                     <div className="sentence-feedback">
                       {result.sentences.map((s, idx) => (
                         <p key={idx}>
@@ -593,34 +624,32 @@ function Index() {
         <footer className="footer">
           <p>
             <strong>tandext</strong>
-            <span>•</span>
-            <em>Write Human. Stay Original.</em>
+            <em>• Write Human. Stay Original.</em>
           </p>
         </footer>
       </div>
 
       <Dialog
         open={dialog === "signin"}
-        onOpenChange={(open) => !open && setDialog(null)}
+        onOpenChange={(open) => !open && closeDialog()}
       >
-        <DialogContent>
+        <DialogContent className="border-purple-500/30 bg-[#120c24] text-white sm:max-w-md">
           <DialogHeader>
             <DialogTitle>
               {authMode === "signin"
                 ? "Sign in to tandext"
                 : "Create your tandext account"}
             </DialogTitle>
-            <DialogDescription>
+            <DialogDescription className="text-white/60">
               {authMode === "signin"
                 ? "Access your private AI detection and humanization workspace."
                 : "Sign up free—no credit card required."}
             </DialogDescription>
           </DialogHeader>
-          <form onSubmit={handleAuthSubmit} className="grid gap-4">
-            <label className="field-label" htmlFor="auth-email">
+          <form onSubmit={handleAuthSubmit} className="space-y-4">
+            <label className="field-label">
               Email
               <input
-                id="auth-email"
                 type="email"
                 required
                 placeholder="you@example.com"
@@ -629,10 +658,9 @@ function Index() {
                 className="modal-input"
               />
             </label>
-            <label className="field-label" htmlFor="auth-password">
+            <label className="field-label">
               Password
               <input
-                id="auth-password"
                 type="password"
                 required
                 placeholder="••••••••"
@@ -641,17 +669,19 @@ function Index() {
                 className="modal-input"
               />
             </label>
-            {authNotice && <p className="status-message">{authNotice}</p>}
-            <Button type="submit" variant="glow">
+            {authNotice && (
+              <p className="text-xs text-rose-400">{authNotice}</p>
+            )}
+            <Button type="submit" variant="glow" className="w-full">
               {authMode === "signin" ? "Sign In" : "Create Account"}
             </Button>
-            <p className="modal-note">
+            <p className="modal-note text-center">
               {authMode === "signin" ? (
                 <>
                   Don&apos;t have an account?{" "}
                   <button
                     type="button"
-                    className="underline"
+                    className="text-purple-400 underline"
                     onClick={() => {
                       setAuthMode("signup");
                       setAuthNotice("");
@@ -665,7 +695,7 @@ function Index() {
                   Already have an account?{" "}
                   <button
                     type="button"
-                    className="underline"
+                    className="text-purple-400 underline"
                     onClick={() => {
                       setAuthMode("signin");
                       setAuthNotice("");
@@ -682,40 +712,52 @@ function Index() {
 
       <Dialog
         open={dialog === "learn"}
-        onOpenChange={(open) => !open && setDialog(null)}
+        onOpenChange={(open) => !open && closeDialog()}
       >
-        <DialogContent>
+        <DialogContent className="border-purple-500/30 bg-[#120c24] text-white sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>How tandext Works</DialogTitle>
-            <DialogDescription>
+            <DialogDescription className="text-white/60">
               Two purpose-built writing tools in one private workspace.
             </DialogDescription>
           </DialogHeader>
-          <div className="dialog-body grid gap-3">
-            {features.map(({ title, detail }) => (
-              <div key={title}>
-                <strong className="text-foreground">{title}: </strong>
-                <span>{detail}</span>
+          <div className="space-y-3">
+            {features.map(({ icon: Icon, title, detail }) => (
+              <div
+                key={title}
+                className="flex gap-3 rounded-xl border border-purple-500/20 bg-white/[0.03] p-3"
+              >
+                <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-purple-500/20 text-purple-300">
+                  <Icon className="h-4 w-4" />
+                </div>
+                <div>
+                  <h4 className="text-sm font-medium text-white">{title}</h4>
+                  <p className="mt-0.5 text-xs text-white/65">{detail}</p>
+                </div>
               </div>
             ))}
           </div>
-          <Button variant="glow" onClick={openWorkspace}>
-            Open Workspace
-            <ArrowRight />
-          </Button>
+          <div className="flex justify-end">
+            <Button variant="glow" onClick={openWorkspace}>
+              Open Workspace
+              <ArrowRight />
+            </Button>
+          </div>
         </DialogContent>
       </Dialog>
 
       <Dialog
         open={dialog === "about"}
-        onOpenChange={(open) => !open && setDialog(null)}
+        onOpenChange={(open) => !open && closeDialog()}
       >
-        <DialogContent>
+        <DialogContent className="border-purple-500/30 bg-[#120c24] text-white sm:max-w-md">
           <DialogHeader>
             <DialogTitle>About tandext</DialogTitle>
-            <DialogDescription>Write Human. Stay Original.</DialogDescription>
+            <DialogDescription className="text-white/60">
+              Write Human. Stay Original.
+            </DialogDescription>
           </DialogHeader>
-          <div className="dialog-body grid gap-3">
+          <div className="dialog-body space-y-3">
             <p>
               tandext helps writers, students, and editors check drafts for
               robotic AI phrasing and polish them into natural, authentic prose.
@@ -731,20 +773,25 @@ function Index() {
 
       <Dialog
         open={dialog === "faq"}
-        onOpenChange={(open) => !open && setDialog(null)}
+        onOpenChange={(open) => !open && closeDialog()}
       >
-        <DialogContent>
+        <DialogContent className="border-purple-500/30 bg-[#120c24] text-white sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>Frequently Asked Questions</DialogTitle>
-            <DialogDescription>
+            <DialogDescription className="text-white/60">
               Quick answers about AI detection, tones, and privacy.
             </DialogDescription>
           </DialogHeader>
-          <div className="dialog-body grid gap-3">
+          <div className="space-y-3">
             {faqs.map(({ q, a }) => (
-              <div key={q}>
-                <strong className="text-foreground">{q}</strong>
-                <p>{a}</p>
+              <div
+                key={q}
+                className="rounded-xl border border-purple-500/20 bg-white/[0.03] p-3.5"
+              >
+                <h4 className="text-sm font-medium text-white">{q}</h4>
+                <p className="mt-1 text-xs leading-relaxed text-white/65">
+                  {a}
+                </p>
               </div>
             ))}
           </div>
