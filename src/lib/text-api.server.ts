@@ -60,16 +60,16 @@ async function readBody(request: Request) {
 function buildHumanizePrompt(tone: "Natural" | "Casual" | "Academic"): string {
   const toneRules =
     tone === "Casual"
-      ? "Write like a friendly, everyday person talking clearly. Use contractions (like it's, don't, they're) and straightforward everyday words."
+      ? "Write like a friendly everyday person speaking naturally. Use contractions and simple everyday words."
       : tone === "Academic"
       ? "Write like a thoughtful human researcher—clear, precise, and well-reasoned, without stiff filler phrases or robotic transitions."
-      : "Write like a skilled human journalist or blogger—clear, direct, warm, and natural. Use occasional contractions and plain everyday verbs.";
+      : "Write like a skilled human journalist or writer—clear, direct, warm, and natural. Use occasional contractions and plain everyday verbs.";
 
   return [
     `Rewrite the user's text so it sounds genuinely human-written. ${toneRules}`,
     "Strict anti-AI rules:",
-    "1. Vary sentence lengths significantly—mix short 6–10 word sentences with medium 14–22 word sentences (high burstiness).",
-    "2. Ban common AI clichés and buzzwords such as: 'transformative force', 'rapidly emerging', 'ever-evolving', 'paving the way', 'delve', 'tapestry', 'testament', 'crucial', 'moreover', 'furthermore', 'in conclusion', 'well-positioned to leverage', 'landscape', 'foster', and 'underscores'.",
+    "1. Vary sentence lengths significantly—mix short 6–10 word sentences with medium 14–22 word sentences.",
+    "2. Avoid common AI buzzwords such as: transformative force, rapidly emerging, ever-evolving, paving the way, delve, tapestry, testament, crucial, moreover, furthermore, in conclusion, well-positioned to leverage, landscape, foster, and underscores.",
     "3. Keep every original fact, number, name, and meaning accurate without adding fake details.",
     "4. Output ONLY the rewritten text with no intro, commentary, or quotation marks.",
   ].join("\n");
@@ -126,16 +126,12 @@ async function callGroq(apiKey: string, systemPrompt: string, userText: string):
     if (res.status < 200 || res.status >= 300) {
       return { error: `Groq (${res.status}): ${res.body.slice(0, 140)}` };
     }
-    const payload = groqResponse.parse(await responseBodyJson(res.body));
+    const payload = groqResponse.parse(JSON.parse(res.body));
     const text = payload.choices?.at(0)?.message?.content?.trim();
     return text ? { text } : { error: "Groq returned empty text." };
   } catch (err) {
     return { error: `Groq error: ${err instanceof Error ? err.message : "failed"}` };
   }
-}
-
-function responseBodyJson(raw: string): unknown {
-  return JSON.parse(raw);
 }
 
 async function humanize(request: Request, key: string | undefined): Promise<Response> {
@@ -217,3 +213,10 @@ async function detect(request: Request, token: string | undefined): Promise<Resp
       const aiScore = await queryHuggingFaceDetector(model.path, hfToken, parsed.data.text);
       if (aiScore !== null) {
         return json({ ...local, ai: aiScore, human: 100 - aiScore, source: model.label });
+      }
+    }
+    return json({ ...local, source: "Local estimate · remote detector busy" });
+  } catch {
+return json({ ...local, source: "Local estimate · remote detector unavailable" });
+}
+}
