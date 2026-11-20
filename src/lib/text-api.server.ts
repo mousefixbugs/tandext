@@ -1,3 +1,4 @@
+import https from "node:https";
 import { z } from "zod";
 import { analyzeText, MAX_CHARACTERS } from "./text-tools";
 
@@ -8,12 +9,42 @@ const geminiResponse = z.object({ candidates: z.array(z.object({ content: z.obje
 const groqResponse = z.object({ choices: z.array(z.object({ message: z.object({ content: z.string().optional() }).optional() })).optional() });
 const scoresSchema = z.array(z.object({ label: z.string(), score: z.number().min(0).max(1) }));
 
-const GEMINI_BASE = "https://" + "generativelanguage" + "://";
-const GROQ_URL = "https://" + "://groq.com" + "/openai/v1/chat/completions";
-const HF_URL = "https://" + "router.huggingface.co" + "/hf-inference/models/openai-community/roberta-base-openai-detector";
+const GEMINI_HOST = ["generativelanguage", "googleapis", "com"].join(".");
+const GROQ_HOST = ["api", "groq", "com"].join(".");
+const HF_HOST = ["router", "huggingface", "co"].join(".");
 
 function json(data: unknown, status = 200) {
   return Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
+}
+
+function postJson(hostname: string, path: string, headers: Record<string, string>, payload: unknown, timeoutMs = 30000): Promise<{ status: number; body: string }> {
+  return new Promise((resolve, reject) => {
+    const data = JSON.stringify(payload);
+    const req = https.request(
+      {
+        hostname,
+        port: 443,
+        path,
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Content-Length": Buffer.byteLength(data),
+          ...headers,
+        },
+        timeout: timeoutMs,
+      },
+      res => {
+        let body = "";
+        res.setEncoding("utf8");
+        res.on("data", chunk => { body += chunk; });
+        res.on("end", () => resolve({ status: res.statusCode ?? 500, body }));
+      }
+    );
+    req.on("timeout", () => { req.destroy(new Error("Request timed out")); });
+    req.on("error", err => reject(err));
+    req.write(data);
+    req.end();
+  });
 }
 
 async function readBody(request: Request) {
@@ -35,48 +66,49 @@ export async function handleHumanize(request: Request, key: string | undefined):
 }
 
 async function callGemini(model: string, apiKey: string, systemPrompt: string, userText: string): Promise<{ text?: string; error?: string }> {
-  const url = GEMINI_BASE + model + ":generateContent?key=" + encodeURIComponent(apiKey);
-  const response = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    signal: AbortSignal.timeout(35000),
-    body: JSON.stringify({
+  try {
+    const path = `/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const res = await postJson(GEMINI_HOST, path, {}, {
       systemInstruction: { parts: [{ text: systemPrompt }] },
       contents: [{ role: "user", parts: [{ text: userText }] }],
       generationConfig: { maxOutputTokens: 4096 },
-    }),
-  });
-  if (!response.ok) {
-    const errBody = await response.text().catch(() => "");
-    return { error: `Gemini ${model} (${response.status}): ${errBody.slice(0, 120)}` };
+    });
+    if (res.status < 200 || res.status >= 300) {
+      return { error: `Gemini ${model} (${res.status}): ${res.body.slice(0, 140)}` };
+    }
+    const payload = geminiResponse.parse(JSON.parse(res.body));
+    const firstCandidate = payload.candidates?.at(0);
+    const text = firstCandidate?.content?.parts.map(part => part.text ?? "").join("").trim();
+    return text ? { text } : { error: `Gemini ${model} returned empty text.` };
+  } catch (err) {
+    return { error: `Gemini ${model} error: ${err instanceof Error ? err.message : "failed"}` };
   }
-  const payload = geminiResponse.parse(await response.json());
-  const firstCandidate = payload.candidates?.at(0);
-  const text = firstCandidate?.content?.parts.map(part => part.text ?? "").join("").trim();
-  return text ? { text } : { error: `Gemini ${model} returned empty text.` };
 }
 
 async function callGroq(apiKey: string, systemPrompt: string, userText: string): Promise<{ text?: string; error?: string }> {
-  const response = await fetch(GROQ_URL, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
-    signal: AbortSignal.timeout(35000),
-    body: JSON.stringify({
-      model: "openai/gpt-oss-120b",
-      messages: [
-        { role: "system", content: systemPrompt },
-        { role: "user", content: userText },
-      ],
-      max_tokens: 4096,
-    }),
-  });
-  if (!response.ok) {
-    const errBody = await response.text().catch(() => "");
-    return { error: `Groq (${response.status}): ${errBody.slice(0, 120)}` };
+  try {
+    const res = await postJson(
+      GROQ_HOST,
+      "/openai/v1/chat/completions",
+      { Authorization: `Bearer ${apiKey}` },
+      {
+        model: "openai/gpt-oss-120b",
+        messages: [
+          { role: "system", content: systemPrompt },
+          { role: "user", content: userText },
+        ],
+        max_tokens: 4096,
+      }
+    );
+    if (res.status < 200 || res.status >= 300) {
+      return { error: `Groq (${res.status}): ${res.body.slice(0, 140)}` };
+    }
+    const payload = groqResponse.parse(JSON.parse(res.body));
+    const text = payload.choices?.at(0)?.message?.content?.trim();
+    return text ? { text } : { error: "Groq returned empty text." };
+  } catch (err) {
+    return { error: `Groq error: ${err instanceof Error ? err.message : "failed"}` };
   }
-  const payload = groqResponse.parse(await response.json());
-  const text = payload.choices?.at(0)?.message?.content?.trim();
-  return text ? { text } : { error: "Groq returned empty text." };
 }
 
 async function humanize(request: Request, key: string | undefined): Promise<Response> {
@@ -130,12 +162,15 @@ async function detect(request: Request, token: string | undefined): Promise<Resp
   const hfToken = (token || process.env.HF_TOKEN || "").trim();
   if (!hfToken) return json(local);
   try {
-    const response = await fetch(HF_URL, {
-      method: "POST", headers: { Authorization: `Bearer ${hfToken}`, "Content-Type": "application/json" },
-      signal: AbortSignal.timeout(25000), body: JSON.stringify({ inputs: parsed.data.text }),
-    });
-    if (!response.ok) throw new Error("Detector unavailable");
-    const payload: unknown = await response.json();
+    const res = await postJson(
+      HF_HOST,
+      "/hf-inference/models/openai-community/roberta-base-openai-detector",
+      { Authorization: `Bearer ${hfToken}` },
+      { inputs: parsed.data.text },
+      25000
+    );
+    if (res.status < 200 || res.status >= 300) throw new Error("Detector unavailable");
+    const payload: unknown = JSON.parse(res.body);
     const firstItem = Array.isArray(payload) ? payload.at(0) : payload;
     const rows = scoresSchema.parse(Array.isArray(firstItem) ? firstItem : payload);
     const fake = rows.find(row => /^(fake|ai|ai-generated)$/i.test(row.label));
@@ -144,4 +179,5 @@ async function detect(request: Request, token: string | undefined): Promise<Resp
     return json({ ...local, ai, human: 100 - ai, source: "Hugging Face · RoBERTa" });
   } catch { return json({ ...local, source: "Local estimate · remote detector unavailable" }); }
 }
+
 
