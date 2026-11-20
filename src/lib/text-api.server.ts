@@ -5,22 +5,8 @@ import { analyzeText, MAX_CHARACTERS } from "./text-tools";
 const textSchema = z.string().min(1).max(MAX_CHARACTERS).refine(value => value.trim().length > 0);
 const detectionSchema = z.object({ text: textSchema });
 const rewriteSchema = detectionSchema.extend({ tone: z.enum(["Natural", "Casual", "Academic"]) });
-const geminiResponse = z.object({
-  candidates: z.array(
-    z.object({
-      content: z.object({
-        parts: z.array(z.object({ text: z.string().optional() })),
-      }).optional(),
-    })
-  ).optional(),
-});
-const groqResponse = z.object({
-  choices: z.array(
-    z.object({
-      message: z.object({ content: z.string().optional() }).optional(),
-    })
-  ).optional(),
-});
+const geminiResponse = z.object({ candidates: z.array(z.object({ content: z.object({ parts: z.array(z.object({ text: z.string().optional() })) }).optional() })).optional() });
+const groqResponse = z.object({ choices: z.array(z.object({ message: z.object({ content: z.string().optional() }).optional() })).optional() });
 const scoresSchema = z.array(z.object({ label: z.string(), score: z.number().min(0).max(1) }));
 const aiJudgeSchema = z.object({ aiScore: z.number().min(0).max(100), summary: z.string() });
 
@@ -32,13 +18,7 @@ function json(data: unknown, status = 200) {
   return Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
 }
 
-function postJson(
-  hostname: string,
-  path: string,
-  headers: Record<string, string>,
-  payload: unknown,
-  timeoutMs = 35000
-): Promise<{ status: number; body: string }> {
+function postJson(hostname: string, path: string, headers: Record<string, string>, payload: unknown, timeoutMs = 40000): Promise<{ status: number; body: string }> {
   return new Promise((resolve, reject) => {
     const data = JSON.stringify(payload);
     const req = https.request(
@@ -71,44 +51,45 @@ function postJson(
 async function readBody(request: Request) {
   if (request.method !== "POST") return json({ error: "Use POST for this endpoint." }, 405);
   const origin = request.headers.get("origin");
-  if (origin && origin !== new URL(request.url).origin) {
-    return json({ error: "Cross-origin requests are not allowed." }, 403);
-  }
-  if (!request.headers.get("content-type")?.includes("application/json")) {
-    return json({ error: "Send a JSON request." }, 415);
-  }
+  if (origin && origin !== new URL(request.url).origin) return json({ error: "Cross-origin requests are not allowed." }, 403);
+  if (!request.headers.get("content-type")?.includes("application/json")) return json({ error: "Send a JSON request." }, 415);
   const raw = await request.text();
   if (raw.length > 40000) return json({ error: "Request is too large." }, 413);
-  try {
-    return JSON.parse(raw) as unknown;
-  } catch {
-    return json({ error: "Invalid JSON." }, 400);
-  }
+  try { return JSON.parse(raw) as unknown; } catch { return json({ error: "Invalid JSON." }, 400); }
 }
 
-function buildHumanizePrompt(tone: "Natural" | "Casual" | "Academic", wordCount: number, charCount: number): string {
-  const toneRules =
+function countWords(text: string): number {
+  return text.trim().split(/\s+/).filter(Boolean).length;
+}
+
+function splitParagraphs(text: string): string[] {
+  const parts = text.split(/\n\s*\n/).map(p => p.trim()).filter(Boolean);
+  return parts.length > 0 ? parts : [text.trim()];
+}
+
+function buildHumanizePrompt(tone: "Natural" | "Casual" | "Academic", paragraphText: string, expandMore = false): string {
+  const words = countWords(paragraphText);
+  const minWords = Math.max(8, Math.round(words * (expandMore ? 0.98 : 0.92)));
+  const maxWords = Math.max(minWords + 12, Math.round(words * 1.18));
+
+  const toneVoice =
     tone === "Casual"
-      ? "Write like a real person talking clearly to a friend—relaxed, conversational, with natural contractions (it's, don't, they're, that's) and plain everyday words."
+      ? "Voice: Everyday conversational English—like a thoughtful person talking plainly to a friend. Use natural contractions (it's, don't, they're, we've, isn't) and simple, direct words."
       : tone === "Academic"
-      ? "Write like an experienced human scholar—clear, direct, and grounded in concrete phrasing without stiff robotic transitions or inflated buzzwords."
-      : "Write like a skilled human journalist or blogger—clear, direct, warm, and natural. Use contractions where natural and favor strong everyday verbs over abstract nouns.";
+      ? "Voice: Experienced human scholar—clear, direct, and grounded in concrete phrasing without stiff filler, inflated jargon, or repetitive templates."
+      : "Voice: Sharp human writer or blogger—clear, warm, direct, and unpretentious. Use natural contractions and active, everyday verbs.";
 
   return [
-    "Rewrite the user's text sentence-by-sentence and paragraph-by-paragraph so it reads 100% like authentic human writing. " + toneRules,
-    "CRITICAL LENGTH RULE: Do NOT summarize, shorten, or skip any details. Your output MUST stay between " +
-      Math.round(wordCount * 0.95) +
-      " and " +
-      Math.round(wordCount * 1.15) +
-      " words (around " +
-      charCount +
-      " characters). Every paragraph and point in the input must appear in your rewrite.",
-    "STRICT ANTI-AI WRITING RULES:",
-    "1. High sentence-length variance (burstiness): deliberately alternate between short 5-to-9-word sentences and longer 16-to-26-word sentences. Never write three medium-length sentences in a row.",
-    "2. Break predictable LLM patterns: avoid starting consecutive sentences with 'This', 'It', 'Additionally', 'Moreover', 'Furthermore', or 'By [verb]ing'. Use natural human transitions, em-dashes, or direct statements.",
-    "3. Zero AI buzzwords: never use words like transformative, rapidly emerging, ever-evolving, paving the way, delve, tapestry, testament, crucial, vital, pivotal, realm, landscape, foster, leverage, holistic, or underscores.",
-    "4. Keep every single fact, date, statistic, and proper noun 100% accurate without inventing anything.",
-    "5. Output ONLY the rewritten text—no title, no intro, no notes, no quotes.",
+    "You are rewriting a single paragraph so it sounds 100% written by a real human and passes strict AI-detection checks (GPTZero, ZeroGPT, Originality).",
+    toneVoice,
+    `Target length: between ${minWords} and ${maxWords} words (original is ${words} words). Do NOT summarize, skip details, or cut any ideas.`,
+    "Follow these mandatory rewriting techniques:",
+    "1. Deep structural overhaul: rebuild every sentence from scratch using different clause order and active voice instead of swapping a few synonyms.",
+    "2. High burstiness (rhythm contrast): deliberately mix short, punchy 4-to-9-word sentences with longer, flowing 16-to-26-word sentences. Never write three medium sentences of similar length in a row.",
+    "3. Break robotic transitions: never start consecutive sentences with 'This', 'It', 'Additionally', 'Moreover', 'Furthermore', 'Consequently', or 'By [verb]ing'.",
+    "4. Banned AI vocabulary: never use transformative, rapidly emerging, ever-evolving, paving the way, delve, tapestry, testament, crucial, vital, pivotal, realm, landscape, foster, leverage, holistic, intricate, robust, or underscores.",
+    "5. Keep every single fact, statistic, name, and meaning 100% accurate.",
+    "6. Output ONLY the rewritten paragraph—no intro, no labels, no quotes.",
   ].join("\n");
 }
 
@@ -125,7 +106,7 @@ async function callGemini(
   apiKey: string,
   systemPrompt: string,
   userText: string,
-  temperature = 0.95,
+  temperature = 1.0,
   disableThinking = true
 ): Promise<{ text?: string; error?: string }> {
   try {
@@ -138,7 +119,6 @@ async function callGemini(
     if (disableThinking) {
       generationConfig.thinkingConfig = { thinkingBudget: 0 };
     }
-
     const res = await postJson(GEMINI_HOST, path, {}, {
       systemInstruction: { parts: [{ text: systemPrompt }] },
       contents: [{ role: "user", parts: [{ text: userText }] }],
@@ -168,7 +148,7 @@ async function callGroq(apiKey: string, systemPrompt: string, userText: string):
           { role: "system", content: systemPrompt },
           { role: "user", content: userText },
         ],
-        temperature: 0.9,
+        temperature: 0.95,
         max_tokens: 8192,
       }
     );
@@ -183,6 +163,46 @@ async function callGroq(apiKey: string, systemPrompt: string, userText: string):
   }
 }
 
+async function rewriteChunk(
+  chunk: string,
+  tone: "Natural" | "Casual" | "Academic",
+  geminiKey: string,
+  groqKey: string,
+  errors: string[]
+): Promise<string | null> {
+  const inputWords = countWords(chunk);
+
+  const attempt = async (expandMore: boolean): Promise<string | null> => {
+    const prompt = buildHumanizePrompt(tone, chunk, expandMore);
+    if (geminiKey) {
+      const g3 = await callGemini("gemini-3-flash-preview", geminiKey, prompt, chunk, 1.0, true);
+      if (g3.text) return g3.text;
+      if (g3.error) errors.push(g3.error);
+
+      const g3Lite = await callGemini("gemini-3.1-flash-lite-preview", geminiKey, prompt, chunk, 1.0, true);
+      if (g3Lite.text) return g3Lite.text;
+      if (g3Lite.error) errors.push(g3Lite.error);
+    }
+    if (groqKey) {
+      const gr = await callGroq(groqKey, prompt, chunk);
+      if (gr.text) return gr.text;
+      if (gr.error) errors.push(gr.error);
+    }
+    return null;
+  };
+
+  const first = await attempt(false);
+  if (!first) return null;
+
+  if (inputWords >= 15 && countWords(first) < Math.round(inputWords * 0.85)) {
+    const second = await attempt(true);
+    if (second && countWords(second) > countWords(first)) {
+      return second;
+    }
+  }
+  return first;
+}
+
 async function humanize(request: Request, key: string | undefined): Promise<Response> {
   const body = await readBody(request);
   if (body instanceof Response) return body;
@@ -195,47 +215,19 @@ async function humanize(request: Request, key: string | undefined): Promise<Resp
     return json({ error: "No API key found in Vercel environment variables (GEMINI_API_KEY or GROQ_API_KEY)." }, 503);
   }
 
-  const inputText = parsed.data.text.trim();
-  const wordCount = inputText.split(/\s+/).filter(Boolean).length;
-  const charCount = inputText.length;
-  const systemPrompt = buildHumanizePrompt(parsed.data.tone, wordCount, charCount);
+  const paragraphs = splitParagraphs(parsed.data.text);
   const errors: string[] = [];
+  const rewrittenParagraphs: string[] = [];
 
-  if (geminiKey) {
-    let g3 = await callGemini("gemini-3-flash-preview", geminiKey, systemPrompt, inputText, 0.95, true);
-    if (!g3.text && g3.error?.includes("thinking")) {
-      g3 = await callGemini("gemini-3-flash-preview", geminiKey, systemPrompt, inputText, 0.95, false);
+  for (const para of paragraphs) {
+    const rewritten = await rewriteChunk(para, parsed.data.tone, geminiKey, groqKey, errors);
+    if (!rewritten) {
+      return json({ error: errors.join(" | ") || "Humanization failed." }, 502);
     }
-    if (g3.text) {
-      if (g3.text.length < charCount * 0.82 && charCount > 250) {
-        const expandPrompt =
-          systemPrompt +
-          "\nIMPORTANT: Your previous draft was too short (" +
-          g3.text.length +
-          " chars vs " +
-          charCount +
-          " chars). Rewrite the ENTIRE original text completely without skipping a single sentence or detail so it matches the full original length.";
-        const retry = await callGemini("gemini-3-flash-preview", geminiKey, expandPrompt, inputText, 0.9, false);
-        if (retry.text && retry.text.length >= g3.text.length) {
-          return json({ text: retry.text });
-        }
-      }
-      return json({ text: g3.text });
-    }
-    if (g3.error) errors.push(g3.error);
-
-    const g3Lite = await callGemini("gemini-3.1-flash-lite-preview", geminiKey, systemPrompt, inputText, 0.95, false);
-    if (g3Lite.text) return json({ text: g3Lite.text });
-    if (g3Lite.error) errors.push(g3Lite.error);
+    rewrittenParagraphs.push(rewritten);
   }
 
-  if (groqKey) {
-    const gr = await callGroq(groqKey, systemPrompt, inputText);
-    if (gr.text) return json({ text: gr.text });
-    if (gr.error) errors.push(gr.error);
-  }
-
-  return json({ error: errors.join(" | ") || "Humanization failed." }, 502);
+  return json({ text: rewrittenParagraphs.join("\n\n") });
 }
 
 export async function handleDetect(request: Request, token: string | undefined): Promise<Response> {
@@ -267,13 +259,15 @@ async function queryHuggingFaceDetector(modelPath: string, hfToken: string, text
 
 async function detectWithGemini(geminiKey: string, text: string): Promise<{ ai: number; summary: string } | null> {
   const judgePrompt = [
-    "You are an expert forensic AI text detector. Analyze the submitted text for LLM fingerprints vs authentic human writing.",
-    "Look closely at: (1) sentence-length burstiness and rhythmic variety, (2) presence of robotic AI buzzwords (transformative, rapidly emerging, delve, tapestry, foster, leverage, crucial, moreover, furthermore), (3) natural contractions, colloquialisms, and uneven human phrasing.",
-    "Score from 0 to 100 where 0 = clearly human-written and 100 = clearly raw LLM output.",
-    "Respond ONLY with valid JSON with keys aiScore (0-100) and summary (short 1-sentence reason).",
+    "You are a calibrated forensic AI-writing detector. Evaluate whether the text was generated by an LLM or written/heavily edited by a human.",
+    "Check these signals carefully:",
+    "- AI indicators (raise score toward 75–98): uniform medium sentence lengths, symmetrical 'X is not just Y, it is Z' structures, repetitive transitions (Moreover, Furthermore, In conclusion), and generic LLM buzzwords (transformative, rapidly emerging, delve, tapestry, foster, leverage, crucial, landscape).",
+    "- Human indicators (lower score toward 5–25): high burstiness (mix of very short 4-8 word sentences and longer 18+ word sentences), natural contractions, direct concrete verbs, idiomatic phrasing, and varied sentence openings.",
+    "Be realistic and well-calibrated: do NOT falsely label genuinely varied, natural human-style writing as AI, and do NOT let formulaic ChatGPT prose pass as human.",
+    "Return ONLY valid JSON: {\"aiScore\": number_0_to_100, \"summary\": \"concise 1-sentence explanation\"}",
   ].join("\n");
 
-  const res = await callGemini("gemini-3-flash-preview", geminiKey, judgePrompt, text, 0.1, false);
+  const res = await callGemini("gemini-3-flash-preview", geminiKey, judgePrompt, text, 0.1, true);
   if (!res.text) return null;
   try {
     const start = res.text.indexOf("{");
@@ -308,7 +302,7 @@ async function detect(request: Request, token: string | undefined): Promise<Resp
         }
       }
     } catch {
-      // fall through to Gemini linguistic detector
+      // fall through to Gemini neural detector
     }
   }
 
