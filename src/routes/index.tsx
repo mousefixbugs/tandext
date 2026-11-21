@@ -5,6 +5,7 @@ import {
   BookOpen,
   Check,
   CircleHelp,
+  ClipboardPaste,
   Copy,
   FileCheck2,
   FileText,
@@ -18,6 +19,7 @@ import {
   Search,
   ShieldCheck,
   Star,
+  Trash2,
   UserRound,
   WandSparkles,
   X,
@@ -247,6 +249,37 @@ function Index() {
     } finally {
       setBusy(false);
     }
+  }
+
+  async function pasteFromClipboard() {
+    try {
+      const clip = await navigator.clipboard.readText();
+      if (!clip.trim()) {
+        setError("Your clipboard is empty.");
+        return;
+      }
+      setText(limitText(clip));
+      setError(
+        clip.length > MAX_CHARACTERS
+          ? "Pasted text was trimmed to the 5,000 character limit."
+          : ""
+      );
+      setResult(null);
+      setRewrite("");
+      textareaRef.current?.focus();
+    } catch {
+      setError("Clipboard access was blocked. Press Ctrl+V inside the box to paste.");
+      textareaRef.current?.focus();
+    }
+  }
+
+  function clearWorkspace() {
+    setText("");
+    setResult(null);
+    setRewrite("");
+    setError("");
+    setCopied(false);
+    textareaRef.current?.focus();
   }
 
   async function uploadFile(file: File | undefined) {
@@ -520,14 +553,42 @@ function Index() {
                   <FileText />
                   {text.length} / 5000 characters
                 </span>
-                <Button
-                  variant="pill"
-                  className="upload-button"
-                  onClick={() => fileInput.current?.click()}
-                >
-                  <Paperclip />
-                  Upload File
-                </Button>
+                <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                  <Button
+                    variant="pill"
+                    className="upload-button"
+                    type="button"
+                    onClick={() => void pasteFromClipboard()}
+                    title="Paste from clipboard"
+                    aria-label="Paste from clipboard"
+                  >
+                    <ClipboardPaste />
+                    Paste
+                  </Button>
+                  <Button
+                    variant="pill"
+                    className="upload-button"
+                    type="button"
+                    onClick={clearWorkspace}
+                    disabled={!text && !result && !rewrite}
+                    title="Clear text"
+                    aria-label="Clear text"
+                  >
+                    <Trash2 />
+                    Clear
+                  </Button>
+                  <Button
+                    variant="pill"
+                    className="upload-button"
+                    type="button"
+                    onClick={() => fileInput.current?.click()}
+                    title="Upload File (.txt or .md)"
+                    aria-label="Upload File"
+                    style={{ width: "31px", padding: 0, justifyContent: "center" }}
+                  >
+                    <Paperclip />
+                  </Button>
+                </div>
                 <input
                   hidden
                   type="file"
