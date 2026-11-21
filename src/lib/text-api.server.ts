@@ -251,6 +251,7 @@ function findVocab(sentence: string): string[] {
 }
 
 const FLAG_THRESHOLD = 55;
+const HUMANIZE_FLAG_THRESHOLD = 45;
 
 /* ------------------------------------------------------------------ */
 /*  Types & helpers                                                    */
@@ -783,6 +784,76 @@ function reshapeRhythm(text: string): string {
   }).join("\n\n");
 }
 
+function wcount(s: string): number {
+  return (s.match(/\S+/g) ?? []).length;
+}
+
+function cvOf(lens: number[]): number {
+  if (lens.length === 0) return 0;
+  const mean = lens.reduce((a, b) => a + b, 0) / lens.length;
+  if (mean === 0) return 0;
+  const v = lens.reduce((a, b) => a + Math.pow(b - mean, 2), 0) / lens.length;
+  return Math.sqrt(v) / mean;
+}
+
+// Raise sentence-length variance: split long compound sentences so one half is short and punchy
+function enforceBurstiness(text: string, targetCv: number): string {
+  const paras = text.split(/\n\s*\n+/).map(p => splitSentences(p));
+  const total = paras.flat().length;
+  if (total < 4) return text;
+
+  let splits = 0;
+  while (splits < 8) {
+    const lens = paras.flat().map(wcount);
+    if (cvOf(lens) >= targetCv) break;
+
+    let pick: { pi: number; si: number; first: string; second: string; conn: string; shortLen: number; len: number } | null = null;
+    paras.forEach((sents, pi) => sents.forEach((s, si) => {
+      const len = wcount(s);
+      if (len < 14) return;
+      for (const m of s.matchAll(/,\s+(and|but|so|yet)\s+/gi)) {
+        const idx = m.index ?? 0;
+        const first = s.slice(0, idx).trim();
+        const second = s.slice(idx + m[0].length).trim();
+        const a = wcount(first), b = wcount(second);
+        if (Math.min(a, b) < 3 || Math.max(a, b) < 9 || !second) continue;
+        const shortLen = Math.min(a, b);
+        if (!pick || shortLen < pick.shortLen || (shortLen === pick.shortLen && len > pick.len)) {
+          pick = { pi, si, first, second, conn: m[1].toLowerCase(), shortLen, len };
+        }
+      }
+    }));
+    if (!pick) break;
+    const p = pick as { pi: number; si: number; first: string; second: string; conn: string };
+    const head = p.first.replace(/[;:,]$/, "") + ".";
+    const cap = p.second[0].toUpperCase() + p.second.slice(1);
+    const tail = p.conn === "but" ? "But " + p.second : p.conn === "yet" ? "Yet " + p.second : p.conn === "so" ? "So " + p.second : cap;
+    paras[p.pi].splice(p.si, 1, head, tail);
+    splits++;
+  }
+  // Still too even? Merge a couple of adjacent mid-length sentences with a semicolon to create long ones
+  let merges = 0;
+  while (merges < 2) {
+    if (cvOf(paras.flat().map(wcount)) >= targetCv) break;
+    let done = false;
+    for (const sents of paras) {
+      for (let i = 0; i + 1 < sents.length && !done; i++) {
+        const a = wcount(sents[i]), b = wcount(sents[i + 1]);
+        const nextWord = sents[i + 1].match(/^[A-Za-z']+/)?.[0] ?? "";
+        if (a >= 8 && a <= 18 && b >= 8 && b <= 18 && a + b <= 32 && !sents[i].includes(";") && !sents[i + 1].includes(";") && LOWERABLE.has(nextWord.toLowerCase()) && nextWord !== "I") {
+          const first = sents[i].replace(/[.!?]$/, "");
+          sents.splice(i, 2, first + "; " + sents[i + 1][0].toLowerCase() + sents[i + 1].slice(1));
+          done = true;
+        }
+      }
+      if (done) break;
+    }
+    if (!done) break;
+    merges++;
+  }
+  return paras.map(sents => sents.join(" ")).join("\n\n");
+}
+
 function polishDeterministic(text: string, tone: Tone): string {
   // Mask direct quotes and URLs so rule-based edits never alter them
   const masked: string[] = [];
@@ -797,6 +868,7 @@ function polishDeterministic(text: string, tone: Tone): string {
     out = applyContractions(out);
     out = reshapeRhythm(out);
   }
+  out = enforceBurstiness(out, tone === "Academic" ? 0.38 : 0.46);
   out = out
     .replace(/[ \t]{2,}/g, " ")
     .replace(/ +([,.;:!?])/g, "$1")
@@ -823,7 +895,15 @@ function factsPreserved(input: string, output: string): boolean {
   return kept / facts.length >= 0.9;
 }
 
+interface JudgeResult {
+  ai: number;
+  summary: string;
+  sentences?: Array<{ text: string; aiScore: number; note: string }>;
+}
+
 interface DraftEval {
+  blended?: number;
+  judge?: JudgeResult | null;
   text: string;
   stats: StylometricStats;
   flagged: SentenceAnalysis[];
@@ -834,7 +914,7 @@ interface DraftEval {
 
 function evaluateDraft(text: string, input: string, inputWords: number): DraftEval {
   const stats = computeStylometricProfile(text);
-  const flagged = stats.sentenceAnalyses.filter(s => s.ai >= FLAG_THRESHOLD);
+  const flagged = stats.sentenceAnalyses.filter(s => s.ai >= HUMANIZE_FLAG_THRESHOLD);
   const words = countWords(text);
   const valid = words >= inputWords * 0.8 && words <= inputWords * 1.3 + 10 && factsPreserved(input, text);
   return { text, stats, flagged, words, valid, rank: stats.aiScore + flagged.length * 2 };
@@ -879,6 +959,8 @@ function buildHumanizePrompt(tone: Tone, targetWords: number, inputProfile: Styl
     "2. RHYTHM: Mix very short sentences (3-8 words) with longer ones (18-28 words). Never write three similarly sized sentences in a row. An occasional fragment or a sentence starting with And, But or So is fine.",
     "3. STRUCTURE: Recast sentences from scratch. Change the subject, reorder clauses, vary openers. Do not just swap synonyms in the original skeleton.",
     "4. PATTERNS TO AVOID EVERYWHERE: 'not just X but Y' contrasts; trailing '-ing' commentary clauses (', highlighting...', ', ensuring...'); 'Whether you're A or B'; 'By doing X, ...' openers; neat lists of three; em dashes; scene-setting openers like 'In today's world'; 'It is important to note'; summary or moral-of-the-story closing lines; stock transitions at sentence starts (However, Moreover, Therefore, Overall).",
+    "4b. VOICE: Sound like one specific person, not a polished committee. Use plain, slightly uneven phrasing. Vary paragraph size. Do NOT give every paragraph the same shape (claim, explanation, tidy wrap-up); never close a paragraph with a neat summary line. Use the text's own details instead of generic abstractions. Allow a stray aside, a fragment, or a short question where it fits, but never add facts that aren't in the input.",
+    "4c. TARGET SHAPE: Sentence lengths should range from 3 to 35 words, with several under 8. If two neighbouring sentences are within 5 words of each other in length, change one.",
     "5. WORDS: Prefer plain concrete words over abstract nouns. Never use: " + BANNED_WORDS_LINE + ".",
     patternGuide.join("\n"),
     PATTERN_EXAMPLES,
@@ -886,7 +968,7 @@ function buildHumanizePrompt(tone: Tone, targetWords: number, inputProfile: Styl
   ].filter(Boolean).join("\n");
 }
 
-function buildTargetedPrompt(tone: Tone, targetWords: number, ev: DraftEval): string {
+function buildTargetedPrompt(tone: Tone, targetWords: number, ev: DraftEval, judge?: JudgeResult | null): string {
   const minWords = Math.max(8, Math.round(targetWords * 0.92));
   const maxWords = Math.max(15, Math.round(targetWords * 1.15));
   const flagged = [...ev.flagged].sort((a, b) => b.ai - a.ai).slice(0, 10);
@@ -894,6 +976,13 @@ function buildTargetedPrompt(tone: Tone, targetWords: number, ev: DraftEval): st
   const lines = flagged.map((s, i) =>
     (i + 1) + ". \"" + s.text + "\"\n   Detected: " + s.notes.join("; ") + "\n   Fix: " + s.fixes.join(" ")
   );
+
+  const localNorms = new Set(flagged.map(f => normalizeForMatch(f.text)));
+  const judgeLines = (judge?.sentences ?? [])
+    .filter(js => js.aiScore >= 60 && !localNorms.has(normalizeForMatch(js.text)))
+    .slice(0, 5)
+    .map((js, i) => (flagged.length + i + 1) + ". \"" + js.text + "\"\n   Reviewer note: " + js.note + "\n   Fix: Rewrite so it sounds like a specific person wrote it, with a different shape and length from its neighbours.");
+  const reviewerLine = judge?.summary ? "A separate AI-detector review said: " + judge.summary : "";
 
   const globalFixes: string[] = [];
   if (ev.stats.cv < 0.42) globalFixes.push("Overall rhythm is still too even (CV " + ev.stats.cv + "): make some sentences very short and others long.");
@@ -904,7 +993,8 @@ function buildTargetedPrompt(tone: Tone, targetWords: number, ev: DraftEval): st
     "You are editing a draft that an AI-text detector still flags. Tone: " + tone + ".",
     "Rewrite ONLY the flagged sentences below, from scratch. Change the sentence structure, not just individual words. Leave every other sentence exactly as written.",
     "Flagged sentences:",
-    lines.length > 0 ? lines.join("\n") : "(none flagged individually; apply the global fixes)",
+    lines.concat(judgeLines).length > 0 ? lines.concat(judgeLines).join("\n") : "(none flagged individually; apply the global fixes)",
+    reviewerLine,
     globalFixes.length > 0 ? "Global fixes: " + globalFixes.join(" ") : "",
     PATTERN_EXAMPLES,
     "Keep every fact, number, name and paragraph break. Total length must stay " + minWords + "-" + maxWords + " words. Never use: " + BANNED_WORDS_LINE + ".",
@@ -1056,8 +1146,16 @@ export async function handleHumanize(request: Request, key: string | undefined):
   }
 }
 
-const MAX_TARGETED_PASSES = 2;
-const PASS_TIME_BUDGET_MS = 24000;
+const MAX_TARGETED_PASSES = 3;
+const TIME_BUDGET_MS = 40000;
+const TARGET_SCORE = 28;
+
+function pickBest(drafts: DraftEval[]): DraftEval {
+  return drafts.reduce((a, b) => {
+    if (a.valid !== b.valid) return a.valid ? a : b;
+    return (a.blended ?? a.rank) <= (b.blended ?? b.rank) ? a : b;
+  });
+}
 
 async function humanize(request: Request, key: string | undefined): Promise<Response> {
   const body = await readBody(request);
@@ -1072,52 +1170,74 @@ async function humanize(request: Request, key: string | undefined): Promise<Resp
   }
 
   const startedAt = Date.now();
+  const timeLeft = () => TIME_BUDGET_MS - (Date.now() - startedAt);
   const { text: input, tone } = parsed.data;
   const inputWords = countWords(input);
-  const dynamicMaxTokens = Math.min(2800, Math.max(700, Math.round(inputWords * 2.4)));
+  const maxTokens = Math.min(2800, Math.max(700, Math.round(inputWords * 2.4)));
   const inputProfile = computeStylometricProfile(input);
 
-  // Pass 1: full structural rewrite, told exactly which AI patterns this text contains
-  const pass1 = await generateText(
-    groqKey, geminiKey, buildHumanizePrompt(tone, inputWords, inputProfile), input, 0.98, undefined, dynamicMaxTokens
-  );
-  if (!pass1.text) {
-    return json({ error: pass1.errors.join(" | ") || "Humanization failed." }, 502);
-  }
+  // Score a draft with the SAME blend the detector reports (local engine + seeded LLM judge)
+  const scoreDraft = async (ev: DraftEval): Promise<void> => {
+    ev.judge = null;
+    ev.blended = ev.stats.aiScore;
+    if (timeLeft() < 6000) return;
+    const judge = await detectWithLLM(groqKey, geminiKey, ev.text, ev.stats, detectSeed(ev.text));
+    if (judge) {
+      ev.judge = judge;
+      ev.blended = blendScore(ev.stats, judge.ai);
+    }
+  };
 
-  let best = evaluateDraft(polishDeterministic(pass1.text, tone), input, inputWords);
+  // Pass 1: two independent full rewrites in parallel, keep the better one
+  const prompt1 = buildHumanizePrompt(tone, inputWords, inputProfile);
+  const firstRound = await Promise.all([
+    generateText(groqKey, geminiKey, prompt1, input, 0.95, undefined, maxTokens),
+    generateText(groqKey, geminiKey, prompt1, input, 1.05, undefined, maxTokens),
+  ]);
+  const drafts = firstRound
+    .filter(r => r.text)
+    .map(r => evaluateDraft(polishDeterministic(r.text as string, tone), input, inputWords));
+  if (drafts.length === 0) {
+    const errs = firstRound.flatMap(r => r.errors);
+    return json({ error: [...new Set(errs)].join(" | ") || "Humanization failed." }, 502);
+  }
+  await Promise.all(drafts.map(scoreDraft));
+  let best = pickBest(drafts);
   let passes = 1;
 
-  // Pass 2+: re-detect, then rewrite only the sentences that still match AI patterns
+  // Pass 2+: rewrite what the pattern engine AND the detector judge still flag, re-score, keep only improvements
   for (let n = 0; n < MAX_TARGETED_PASSES; n++) {
-    const needsWork = best.flagged.length > 0 || best.stats.aiScore >= 24 || !best.valid;
-    if (!needsWork || Date.now() - startedAt > PASS_TIME_BUDGET_MS) break;
+    const score = best.blended ?? best.stats.aiScore;
+    const clean = score <= TARGET_SCORE && best.flagged.length === 0 && best.valid;
+    if (clean || timeLeft() < 12000) break;
 
     const res = await generateText(
-      groqKey, geminiKey, buildTargetedPrompt(tone, inputWords, best), best.text, 0.9, undefined, dynamicMaxTokens
+      groqKey, geminiKey, buildTargetedPrompt(tone, inputWords, best, best.judge), best.text, 0.9, undefined, maxTokens
     );
     passes++;
     if (!res.text) break;
 
     const candidate = evaluateDraft(polishDeterministic(res.text, tone), input, inputWords);
-    const better =
-      (candidate.valid && !best.valid) ||
-      (candidate.valid === best.valid && candidate.rank < best.rank);
-    if (better) best = candidate;
+    await scoreDraft(candidate);
+    const candScore = candidate.blended ?? candidate.rank;
+    const bestScore = best.blended ?? best.rank;
+    if ((candidate.valid && !best.valid) || (candidate.valid === best.valid && candScore + candidate.flagged.length < bestScore + best.flagged.length)) {
+      best = candidate;
+    }
   }
 
   // Safety net: if no draft kept the facts and length, fall back to the rule-based cleanup of the original
-  let finalText = best.text;
   let finalEval = best;
   if (!best.valid) {
     const safe = evaluateDraft(polishDeterministic(input, tone), input, inputWords);
-    if (safe.valid) { finalText = safe.text; finalEval = safe; }
+    if (safe.valid) finalEval = safe;
   }
 
   return json({
-    text: finalText,
+    text: finalEval.text,
     aiBefore: inputProfile.aiScore,
-    aiAfter: finalEval.stats.aiScore,
+    aiAfterLocal: finalEval.stats.aiScore,
+    aiAfterDetector: finalEval.blended ?? null,
     passes,
     remainingFlags: finalEval.flagged.length,
     patternsFound: patternSummary(inputProfile.patternCounts),
@@ -1205,6 +1325,22 @@ function buildSentencePayload(
   return rows.map(({ _norm, ...rest }) => rest);
 }
 
+// Same blend the /detect endpoint reports, so the humanizer optimises the number users actually see
+function blendScore(stats: StylometricStats, judgeAi: number): number {
+  let finalAi = Math.round(stats.aiScore * 0.6 + judgeAi * 0.4);
+  const enoughText = stats.wordCount >= 60 && stats.sentenceCount >= 4;
+  if (stats.patternLoad === 0 && stats.clicheCount === 0 && stats.cv >= 0.40 && stats.contractionRate >= 0.8) {
+    finalAi = Math.min(finalAi, 23);
+  } else if (enoughText && (stats.clicheCount >= 3 || stats.flaggedRatio >= 0.5 || stats.cv < 0.24)) {
+    finalAi = Math.max(finalAi, 80);
+  }
+  return Math.max(4, Math.min(98, finalAi));
+}
+
+function detectSeed(text: string): number {
+  return deterministicHash("v14:" + text.trim().replace(/\s+/g, " "));
+}
+
 function verdictFor(ai: number): string {
   return ai >= 65 ? "Likely AI-written" : ai >= 35 ? "Mixed / Edited" : "Likely Human-written";
 }
@@ -1223,7 +1359,7 @@ async function detect(request: Request, _token: string | undefined): Promise<Res
 
   const local = analyzeText(parsed.data.text);
   const stats = computeStylometricProfile(parsed.data.text);
-  const seed = deterministicHash(normalizedKey);
+  const seed = detectSeed(parsed.data.text);
   const summaryList = patternSummary(stats.patternCounts);
 
   const geminiKey = (process.env.GEMINI_API_KEY || "").trim();
@@ -1241,14 +1377,7 @@ async function detect(request: Request, _token: string | undefined): Promise<Res
     const judge = await detectWithLLM(groqKey, geminiKey, parsed.data.text, stats, seed);
     if (judge) {
       // Blend pattern + stylometric engine (60%) with seeded LLM forensic judgment (40%)
-      let finalAi = Math.round(stats.aiScore * 0.6 + judge.ai * 0.4);
-      const enoughText = stats.wordCount >= 60 && stats.sentenceCount >= 4;
-      if (stats.patternLoad === 0 && stats.clicheCount === 0 && stats.cv >= 0.40 && stats.contractionRate >= 0.8) {
-        finalAi = Math.min(finalAi, 23);
-      } else if (enoughText && (stats.clicheCount >= 3 || stats.flaggedRatio >= 0.5 || stats.cv < 0.24)) {
-        finalAi = Math.max(finalAi, 80);
-      }
-      finalAi = Math.max(4, Math.min(98, finalAi));
+      const finalAi = blendScore(stats, judge.ai);
 
       const resultPayload: DetectionPayload = {
         ...local,
@@ -1280,4 +1409,4 @@ async function detect(request: Request, _token: string | undefined): Promise<Res
 }
 
 // Exposed for tests only
-export const __internals = { computeStylometricProfile, polishDeterministic, analyzeSentences, evaluateDraft, buildHumanizePrompt, buildTargetedPrompt };
+export const __internals = { computeStylometricProfile, polishDeterministic, analyzeSentences, evaluateDraft, buildHumanizePrompt, buildTargetedPrompt, enforceBurstiness, humanizeHandler: handleHumanize };
