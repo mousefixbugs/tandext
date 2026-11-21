@@ -212,6 +212,15 @@ const AI_PATTERNS: AiPattern[] = [
     ],
   },
   {
+    id: "stock-idiom",
+    label: "Stock idiom / stacked metaphor",
+    weight: 18,
+    fix: "Replace the idiom with a plain, literal statement. Don't stack metaphors.",
+    tests: [
+      /\b(?:move the needle|sweat equity|take (?:it|things) to the next level|low-hanging fruit|think outside the box|hit the ground running|heavy lifting|ahead of the curve|on the same page|get the ball rolling|silver bullet|wake-up call|perfect storm|paradigm shift|bread and butter|nuts and bolts|tip of the iceberg|double down|roll up (?:our|your|their) sleeves|game plan|reap the (?:rewards|benefits|dividends)|see the dividends|betting on|bet on|ditch the|knack for|rock-solid|level up)\b/i,
+    ],
+  },
+  {
     id: "em-dash",
     label: "Em dash aside",
     weight: 14,
@@ -252,6 +261,8 @@ function findVocab(sentence: string): string[] {
 
 const FLAG_THRESHOLD = 55;
 const HUMANIZE_FLAG_THRESHOLD = 45;
+const MIN_COVERAGE = 0.5;
+const GOOD_COVERAGE = 0.6;
 
 /* ------------------------------------------------------------------ */
 /*  Types & helpers                                                    */
@@ -862,7 +873,7 @@ function enforceBurstiness(text: string, targetCv: number): string {
       for (let i = 0; i + 1 < sents.length && !done; i++) {
         const a = wcount(sents[i]), b = wcount(sents[i + 1]);
         const nextWord = sents[i + 1].match(/^[A-Za-z']+/)?.[0] ?? "";
-        if (a >= 8 && a <= 18 && b >= 8 && b <= 18 && a + b <= 32 && !sents[i].includes(";") && !sents[i + 1].includes(";") && LOWERABLE.has(nextWord.toLowerCase()) && nextWord !== "I") {
+        if (a >= 8 && a <= 18 && b >= 8 && b <= 18 && a + b <= 32 && !sents[i].includes(";") && !sents[i + 1].includes(";") && LOWERABLE.has(nextWord.toLowerCase()) && nextWord !== "I" && !/^(?:this|these|those|that)$/i.test(nextWord)) {
           const first = sents[i].replace(/[.!?]$/, "");
           sents.splice(i, 2, first + "; " + sents[i + 1][0].toLowerCase() + sents[i + 1].slice(1));
           done = true;
@@ -876,7 +887,7 @@ function enforceBurstiness(text: string, targetCv: number): string {
   return paras.map(sents => sents.join(" ")).join("\n\n");
 }
 
-function polishDeterministic(text: string, tone: Tone): string {
+function polishDeterministic(text: string, tone: Tone, light = false): string {
   // Mask direct quotes and URLs so rule-based edits never alter them
   const masked: string[] = [];
   let out = text.trim().replace(/["“][^"”]{3,200}["”]|https?:\/\/\S+/g, m => {
@@ -888,9 +899,9 @@ function polishDeterministic(text: string, tone: Tone): string {
   out = out.replace(/\s*—\s*/g, ", ");
   if (tone !== "Academic") {
     out = applyContractions(out);
-    out = reshapeRhythm(out);
+    if (!light) out = reshapeRhythm(out);
   }
-  out = enforceBurstiness(out, tone === "Academic" ? 0.38 : 0.46);
+  if (!light) out = enforceBurstiness(out, tone === "Academic" ? 0.38 : 0.46);
   out = out
     .replace(/[ \t]{2,}/g, " ")
     .replace(/ +([,.;:!?])/g, "$1")
@@ -917,6 +928,42 @@ function factsPreserved(input: string, output: string): boolean {
   return kept / facts.length >= 0.9;
 }
 
+const COVERAGE_STOP = new Set([
+  "about", "their", "there", "would", "should", "could", "which", "these", "those", "other", "being", "through",
+  "between", "because", "while", "where", "after", "before", "still", "every", "among", "within", "without",
+  "however", "therefore", "furthermore", "toward", "towards", "greatly", "actively", "properly", "effectively",
+  "including", "important", "suitable", "positive", "practical", "different", "another", "something", "whatever",
+]);
+
+function stemWord(w: string): string {
+  return w.toLowerCase().replace(/[^a-z]/g, "").replace(/(?:ational|ations|ation|ments|ment|ness|ities|ity|ings|ing|ally|ly|ies|ied|ed|es|s)$/, "");
+}
+
+// Share of the input's content terms (6+ letters) that still appear in the output, matched by stem
+function keyTermCoverage(input: string, output: string): { ratio: number; missing: string[] } {
+  const outStems = (output.match(/[A-Za-z]+/g) ?? []).map(stemWord).filter(Boolean);
+  const outSet = new Set(outStems);
+  const seen = new Set<string>();
+  const terms: Array<{ stem: string; word: string }> = [];
+  for (const w of input.match(/[A-Za-z]{6,}/g) ?? []) {
+    const lw = w.toLowerCase();
+    if (COVERAGE_STOP.has(lw)) continue;
+    const st = stemWord(lw);
+    if (st.length < 4 || seen.has(st)) continue;
+    seen.add(st);
+    terms.push({ stem: st, word: lw });
+  }
+  if (terms.length === 0) return { ratio: 1, missing: [] };
+  const listWords = new Set(
+    [...input.matchAll(/(?:,\s+|\band\s+|\bor\s+)([A-Za-z]{6,})\b|\b([A-Za-z]{6,}),/g)].map(m => (m[1] ?? m[2]).toLowerCase())
+  );
+  const covered = (st: string) => outSet.has(st) || (st.length >= 5 && outStems.some(o => o.length >= 5 && o.slice(0, 5) === st.slice(0, 5)));
+  const missingTerms = terms.filter(t => !covered(t.stem));
+  // Words that were list items in the original matter most; show them first
+  const missing = [...missingTerms.filter(t => listWords.has(t.word)), ...missingTerms.filter(t => !listWords.has(t.word))].map(t => t.word);
+  return { ratio: (terms.length - missing.length) / terms.length, missing };
+}
+
 interface JudgeResult {
   ai: number;
   summary: string;
@@ -924,6 +971,8 @@ interface JudgeResult {
 }
 
 interface DraftEval {
+  coverage: number;
+  missing: string[];
   blended?: number;
   judge?: JudgeResult | null;
   text: string;
@@ -938,8 +987,13 @@ function evaluateDraft(text: string, input: string, inputWords: number): DraftEv
   const stats = computeStylometricProfile(text);
   const flagged = stats.sentenceAnalyses.filter(s => s.ai >= HUMANIZE_FLAG_THRESHOLD);
   const words = countWords(text);
-  const valid = words >= inputWords * 0.8 && words <= inputWords * 1.3 + 10 && factsPreserved(input, text);
-  return { text, stats, flagged, words, valid, rank: stats.aiScore + flagged.length * 2 };
+  const cov = keyTermCoverage(input, text);
+  const valid = words >= inputWords * 0.8 && words <= inputWords * 1.3 + 10 && factsPreserved(input, text) && cov.ratio >= MIN_COVERAGE;
+  return {
+    text, stats, flagged, words, valid,
+    coverage: cov.ratio, missing: cov.missing,
+    rank: stats.aiScore + flagged.length * 2 + Math.round((1 - cov.ratio) * 25),
+  };
 }
 
 /* ------------------------------------------------------------------ */
@@ -966,7 +1020,7 @@ function buildHumanizePrompt(tone: Tone, targetWords: number, inputProfile: Styl
       ? "Write like a real person talking candidly to a friend: relaxed, direct, everyday verbs, natural contractions (it's, don't, they're, that's)."
       : tone === "Academic"
       ? "Write like a seasoned human scholar: clear, direct, concrete phrasing without stiff filler or repeated sentence templates. Keep a formal register, but avoid stock transitions."
-      : "Write like a sharp human writer: plainspoken, engaging, natural, direct. Use contractions naturally and concrete everyday words.";
+      : "Write like a sharp human writer: plainspoken, natural and direct, with contractions and concrete everyday words. MATCH THE ORIGINAL'S FORMALITY: if the input reads like an essay or report, stay clean and standard, and avoid slang (folks, kids, ditch, knack, guys, stuff).";
 
   const presentIds = Object.keys(inputProfile.patternCounts).filter(id => PATTERN_BY_ID.has(id));
   const patternGuide = presentIds.length > 0
@@ -977,13 +1031,14 @@ function buildHumanizePrompt(tone: Tone, targetWords: number, inputProfile: Styl
   return [
     "Rewrite the user's text so it reads as 100% human-written. " + toneGuide,
     "Rules:",
+    "0. FIDELITY (highest priority): Cover EVERY distinct idea and EVERY item in every list from the input (if it names five skills, keep all five). Do not add claims, examples, advice or opinions that the input does not make. Keep the author's point of view (don't introduce 'we' or 'I' if the input doesn't use them). Accuracy beats rhythm.",
     "1. LENGTH: Input is " + targetWords + " words. Output MUST be " + minWords + "-" + maxWords + " words. Keep all facts, numbers, names, quotes and paragraph breaks. Never invent new facts. Do not summarize.",
     "2. RHYTHM: Mix very short sentences (3-8 words) with longer ones (18-28 words). Never write three similarly sized sentences in a row. An occasional fragment or a sentence starting with And, But or So is fine.",
     "3. STRUCTURE: Recast sentences from scratch. Change the subject, reorder clauses, vary openers. Do not just swap synonyms in the original skeleton.",
     "4. PATTERNS TO AVOID EVERYWHERE: 'not just X but Y' contrasts; trailing '-ing' commentary clauses (', highlighting...', ', ensuring...'); 'Whether you're A or B'; 'By doing X, ...' openers; neat lists of three; em dashes; scene-setting openers like 'In today's world'; 'It is important to note'; summary or moral-of-the-story closing lines; stock transitions at sentence starts (However, Moreover, Therefore, Overall).",
-    "4b. VOICE: Sound like one specific person, not a polished committee. Use plain, slightly uneven phrasing. Vary paragraph size. Do NOT give every paragraph the same shape (claim, explanation, tidy wrap-up); never close a paragraph with a neat summary line. Use the text's own details instead of generic abstractions. Allow a stray aside, a fragment, or a short question where it fits, but never add facts that aren't in the input.",
+    "4b. VOICE: Sound like one specific person, not a polished committee. Use plain, slightly uneven phrasing. Vary paragraph size. Do NOT give every paragraph the same shape (claim, explanation, tidy wrap-up); never close a paragraph with a neat summary line. Use the text's own details instead of generic abstractions. At most two deliberate fragments in the whole text; every other sentence must be complete and grammatical. Don't repeat the same verb in neighbouring sentences. A short remark or question is fine only if the register allows it, and never add facts that aren't in the input.",
     "4c. TARGET SHAPE: Sentence lengths should range from 3 to 35 words, with several under 8. If two neighbouring sentences are within 5 words of each other in length, change one.",
-    "5. WORDS: Prefer plain concrete words over abstract nouns. Never use: " + BANNED_WORDS_LINE + ".",
+    "5. WORDS: Prefer plain concrete words over abstract nouns. Never use: " + BANNED_WORDS_LINE + ". Also avoid stock idioms and stacked metaphors (move the needle, sweat equity, dividends, heavy lifting, ahead of the curve, game plan, betting on); say the plain thing.",
     patternGuide.join("\n"),
     PATTERN_EXAMPLES,
     "6. Output ONLY the rewritten text. No intro, no quotes, no commentary.",
@@ -1000,6 +1055,21 @@ function buildRestructurePrompt(tone: Tone, targetWords: number, inputProfile: S
   return buildHumanizePrompt(tone, targetWords, inputProfile) +
     "\nSECOND ATTEMPT: an earlier rewrite still scored as AI-written. Take a clearly different approach this time. " +
     RESTRUCTURE_ANGLES[attempt % RESTRUCTURE_ANGLES.length];
+}
+
+function buildProofreadPrompt(targetWords: number, missing: string[]): string {
+  const minWords = Math.max(8, Math.round(targetWords * 0.9));
+  const maxWords = Math.max(15, Math.round(targetWords * 1.15));
+  return [
+    "You are a careful copy editor. You receive an ORIGINAL text and a REWRITTEN DRAFT of it. Edit the draft so it is accurate and polished while keeping its voice.",
+    "1. Fix every grammar error, broken or missing-word sentence, wrong agreement, and unclear pronoun.",
+    "2. Restore any idea, list item or fact from the ORIGINAL that the draft dropped" + (missing.length > 0 ? " (check especially: " + missing.slice(0, 10).join(", ") + ")" : "") + ". Use plain wording.",
+    "3. Delete or replace anything the draft added that the ORIGINAL does not say (new claims, advice, examples, opinions, a changed point of view).",
+    "4. Replace stock idioms and stacked metaphors (move the needle, sweat equity, dividends, heavy lifting, ahead of the curve, etc.) with plain literal wording. Remove slang that doesn't match the ORIGINAL's formality.",
+    "5. KEEP the draft's sentence rhythm: do not merge or lengthen its short sentences. Do not add formal transitions (Furthermore, Moreover, However, Therefore), em dashes, 'not only...but also', or neat lists of three. At most two deliberate fragments in the whole text.",
+    "6. Keep paragraph breaks and keep the length within " + minWords + "-" + maxWords + " words.",
+    "Return ONLY the edited text, with no commentary.",
+  ].join("\n");
 }
 
 function buildTargetedPrompt(tone: Tone, targetWords: number, ev: DraftEval, judge?: JudgeResult | null): string {
@@ -1021,6 +1091,7 @@ function buildTargetedPrompt(tone: Tone, targetWords: number, ev: DraftEval, jud
   const globalFixes: string[] = [];
   if (ev.stats.cv < 0.42) globalFixes.push("Overall rhythm is still too even (CV " + ev.stats.cv + "): make some sentences very short and others long.");
   if (tone !== "Academic" && ev.stats.contractionRate < 1.2) globalFixes.push("Add natural contractions where it sounds spoken.");
+  if (ev.coverage < GOOD_COVERAGE && ev.missing.length > 0) globalFixes.push("The draft DROPPED ideas from the original. Work these back in using plain wording (synonyms are fine): " + ev.missing.slice(0, 10).join(", ") + ". Do not add anything the original doesn't say.");
   if (ev.stats.abstractRate >= 7) globalFixes.push("Too many abstract nouns ending in -tion/-ment/-ity (" + ev.stats.abstractRate + "% of words). Use verbs and concrete nouns instead.");
   if (ev.stats.avgWordLen >= 5.2) globalFixes.push("Words are too long on average (" + ev.stats.avgWordLen + " letters). Use shorter, simpler words.");
   if (ev.stats.passiveRate >= 0.3) globalFixes.push("Too much passive voice. Name who does what.");
@@ -1190,13 +1261,21 @@ export async function handleHumanize(request: Request, key: string | undefined):
 }
 
 const MAX_TARGETED_PASSES = 3;
-const TIME_BUDGET_MS = 40000;
+const TIME_BUDGET_MS = 48000;
+const LOOP_RESERVE_MS = 20000; // time kept back for the final proofread
+const PROOFREAD_MAX_SCORE = 35;
+const PROOFREAD_TOLERANCE = 8;
 const TARGET_SCORE = 28;
+
+// Lower is better: detector score, plus a penalty for flagged sentences and for dropped content
+function effScore(ev: DraftEval): number {
+  return (ev.blended ?? ev.stats.aiScore) + ev.flagged.length + Math.round((1 - ev.coverage) * 25);
+}
 
 function pickBest(drafts: DraftEval[]): DraftEval {
   return drafts.reduce((a, b) => {
     if (a.valid !== b.valid) return a.valid ? a : b;
-    return (a.blended ?? a.rank) <= (b.blended ?? b.rank) ? a : b;
+    return effScore(a) <= effScore(b) ? a : b;
   });
 }
 
@@ -1258,8 +1337,8 @@ async function humanize(request: Request, key: string | undefined): Promise<Resp
   let stopReason = "max-passes";
   for (let n = 0; n < MAX_TARGETED_PASSES; n++) {
     const score = best.blended ?? best.stats.aiScore;
-    if (score <= TARGET_SCORE && best.flagged.length === 0 && best.valid) { stopReason = "target-reached"; break; }
-    if (timeLeft() < 12000) { stopReason = "time-budget"; break; }
+    if (score <= TARGET_SCORE && best.flagged.length === 0 && best.valid && best.coverage >= GOOD_COVERAGE) { stopReason = "target-reached"; break; }
+    if (timeLeft() < LOOP_RESERVE_MS) { stopReason = "time-budget"; break; }
 
     const restructure = stuck >= 1;
     const res = restructure
@@ -1272,12 +1351,41 @@ async function humanize(request: Request, key: string | undefined): Promise<Resp
     await scoreDraft(candidate);
     record(restructure ? "restructure" : "targeted", candidate);
 
-    const candScore = candidate.blended ?? candidate.rank;
-    const bestScore = best.blended ?? best.rank;
     const improved =
       (candidate.valid && !best.valid) ||
-      (candidate.valid === best.valid && candScore + candidate.flagged.length < bestScore + best.flagged.length);
+      (candidate.valid === best.valid && effScore(candidate) < effScore(best));
     if (improved) { best = candidate; stuck = 0; } else { stuck++; }
+  }
+
+  // Final quality pass: low-temperature copy edit against the original (grammar, dropped ideas, added claims, idioms)
+  let proofread = "skipped-time";
+  const salvageable = best.valid || (best.words >= inputWords * 0.8 && best.words <= inputWords * 1.3 + 10 && factsPreserved(input, best.text));
+  if (salvageable && timeLeft() > 9000) {
+    const pcRes = await generateText(
+      groqKey, geminiKey, buildProofreadPrompt(inputWords, best.missing),
+      "ORIGINAL:\n" + input + "\n\nREWRITTEN DRAFT:\n" + best.text, 0.3, undefined, maxTokens
+    );
+    if (!pcRes.text) {
+      proofread = "skipped-model";
+    } else {
+      const pc = evaluateDraft(polishDeterministic(pcRes.text, tone, true), input, inputWords);
+      await scoreDraft(pc);
+      record("proofread", pc);
+      const pcScore = pc.blended ?? pc.rank;
+      const bScore = best.blended ?? best.rank;
+      const coverageGain = pc.coverage - best.coverage;
+      const scoreOk = pcScore <= Math.max(PROOFREAD_MAX_SCORE, bScore + PROOFREAD_TOLERANCE);
+      const worthIt = coverageGain >= 0.1 && pcScore <= 45;
+      const accept = best.valid
+        ? pc.valid && pc.coverage >= best.coverage - 0.02 && (scoreOk || worthIt)
+        : pc.valid && pcScore <= 50; // best draft failed validity (e.g. dropped ideas): the proofread is the repair
+      if (accept) {
+        best = pc;
+        proofread = "applied";
+      } else {
+        proofread = pc.valid ? "rejected-score" : "rejected-invalid";
+      }
+    }
   }
 
   // Safety net: if no draft kept the facts and length, fall back to the rule-based cleanup of the original
@@ -1295,6 +1403,9 @@ async function humanize(request: Request, key: string | undefined): Promise<Resp
     passes,
     remainingFlags: finalEval.flagged.length,
     stopReason,
+    proofread,
+    coverage: Number(finalEval.coverage.toFixed(2)),
+    missingTerms: finalEval.missing.slice(0, 10),
     trace,
     patternsFound: patternSummary(inputProfile.patternCounts),
   });
@@ -1465,4 +1576,4 @@ async function detect(request: Request, _token: string | undefined): Promise<Res
 }
 
 // Exposed for tests only
-export const __internals = { computeStylometricProfile, polishDeterministic, analyzeSentences, evaluateDraft, buildHumanizePrompt, buildTargetedPrompt, buildRestructurePrompt, enforceBurstiness, humanizeHandler: handleHumanize };
+export const __internals = { computeStylometricProfile, polishDeterministic, analyzeSentences, evaluateDraft, buildHumanizePrompt, buildTargetedPrompt, buildRestructurePrompt, buildProofreadPrompt, enforceBurstiness, keyTermCoverage, humanizeHandler: handleHumanize };
