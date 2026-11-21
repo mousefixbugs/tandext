@@ -1,8 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
-import mammoth from "mammoth";
-import * as pdfjsLib from "pdfjs-dist";
-import pdfWorker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import {
   ArrowRight,
   BookOpen,
@@ -45,25 +42,6 @@ import {
   type Detection,
   type Tone,
 } from "@/lib/text-tools";
-
-pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorker;
-
-async function extractPdfText(file: File): Promise<string> {
-  const buffer = await file.arrayBuffer();
-  const pdf = await pdfjsLib.getDocument({ data: buffer }).promise;
-  const pages: string[] = [];
-
-  for (let i = 1; i <= pdf.numPages; i++) {
-    const page = await pdf.getPage(i);
-    const content = await page.getTextContent();
-    const pageText = content.items
-      .map((item) => ("str" in item ? item.str : ""))
-      .join(" ");
-    pages.push(pageText);
-  }
-
-  return pages.join("\n\n");
-}
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -173,6 +151,35 @@ const faqs = [
     a: "No AI detector is infallible. Always treat scores as helpful guidance alongside your own editorial judgment.",
   },
 ];
+
+async function extractDocxText(file: File): Promise<string> {
+  const mammothModule = await import("mammoth");
+  const mammoth = mammothModule.default ?? mammothModule;
+  const buffer = await file.arrayBuffer();
+  const { value } = await mammoth.extractRawText({ arrayBuffer: buffer });
+  return value;
+}
+
+async function extractPdfText(file: File): Promise<string> {
+  const pdfjsLib = await import("pdfjs-dist");
+  pdfjsLib.GlobalWorkerOptions.workerSrc = `https://unpkg.com/pdfjs-dist@${pdfjsLib.version}/build/pdf.worker.min.mjs`;
+
+  const buffer = await file.arrayBuffer();
+  const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(buffer) });
+  const pdf = await loadingTask.promise;
+  const pages: string[] = [];
+
+  for (let i = 1; i <= pdf.numPages; i++) {
+    const page = await pdf.getPage(i);
+    const content = await page.getTextContent();
+    const pageText = content.items
+      .map((item) => ("str" in item ? item.str : ""))
+      .join(" ");
+    pages.push(pageText);
+  }
+
+  return pages.join("\n\n");
+}
 
 function unlockScroll() {
   if (typeof document === "undefined") return;
@@ -317,9 +324,7 @@ function Index() {
     try {
       let content = "";
       if (/\.docx$/i.test(file.name)) {
-        const buffer = await file.arrayBuffer();
-        const { value } = await mammoth.extractRawText({ arrayBuffer: buffer });
-        content = value;
+        content = await extractDocxText(file);
       } else if (/\.pdf$/i.test(file.name)) {
         content = await extractPdfText(file);
       } else {
@@ -327,7 +332,7 @@ function Index() {
       }
 
       if (!content.trim()) {
-        setError("No readable text was found in this file.");
+        setError("No readable text was found in this file (scanned PDFs are not supported).");
         return;
       }
 
@@ -339,8 +344,12 @@ function Index() {
       );
       setResult(null);
       setRewrite("");
-    } catch {
-      setError("This file couldn't be read. Please try another file.");
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? `Could not read file: ${err.message}`
+          : "This file couldn't be read. Please try another file."
+      );
     }
   }
 
