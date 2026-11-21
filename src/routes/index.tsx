@@ -152,20 +152,37 @@ const faqs = [
   },
 ];
 
+function unlockScroll() {
+  if (typeof document === "undefined") return;
+  document.documentElement.style.overflowY = "auto";
+  document.body.style.overflowY = "auto";
+  document.body.style.pointerEvents = "auto";
+}
+
+const dynamicImport = new Function(
+  "url",
+  "return import(/* @vite-ignore */ url)"
+) as (url: string) => Promise<any>;
+
 async function extractDocxText(file: File): Promise<string> {
-  const mammothModule = await import("mammoth");
+  const mammothModule = await dynamicImport("https://esm.sh/mammoth@1.8.0");
   const mammoth = mammothModule.default ?? mammothModule;
   const buffer = await file.arrayBuffer();
   const { value } = await mammoth.extractRawText({ arrayBuffer: buffer });
-  return value;
+  return value || "";
 }
 
 async function extractPdfText(file: File): Promise<string> {
-  const pdfjsLib = await import("pdfjs-dist");
-  pdfjsLib.GlobalWorkerOptions.workerSrc = `https://unpkg.com/pdfjs-dist@${pdfjsLib.version}/build/pdf.worker.min.mjs`;
+  const pdfjsLib = await dynamicImport("https://esm.sh/pdfjs-dist@4.10.38");
+  pdfjsLib.GlobalWorkerOptions.workerSrc =
+    "https://esm.sh/pdfjs-dist@4.10.38/build/pdf.worker.min.mjs";
 
   const buffer = await file.arrayBuffer();
-  const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(buffer) });
+  const loadingTask = pdfjsLib.getDocument({
+    data: new Uint8Array(buffer),
+    useWorkerFetch: false,
+    isEvalSupported: false,
+  });
   const pdf = await loadingTask.promise;
   const pages: string[] = [];
 
@@ -173,19 +190,12 @@ async function extractPdfText(file: File): Promise<string> {
     const page = await pdf.getPage(i);
     const content = await page.getTextContent();
     const pageText = content.items
-      .map((item) => ("str" in item ? item.str : ""))
+      .map((item: any) => ("str" in item ? item.str : ""))
       .join(" ");
     pages.push(pageText);
   }
 
   return pages.join("\n\n");
-}
-
-function unlockScroll() {
-  if (typeof document === "undefined") return;
-  document.documentElement.style.overflowY = "auto";
-  document.body.style.overflowY = "auto";
-  document.body.style.pointerEvents = "auto";
 }
 
 function Index() {
@@ -195,6 +205,7 @@ function Index() {
   const [result, setResult] = useState<Detection | null>(null);
   const [rewrite, setRewrite] = useState("");
   const [busy, setBusy] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
   const [menu, setMenu] = useState(false);
@@ -321,6 +332,8 @@ function Index() {
       setError("Please choose a file smaller than 5 MB.");
       return;
     }
+    setUploading(true);
+    setError("");
     try {
       let content = "";
       if (/\.docx$/i.test(file.name)) {
@@ -332,7 +345,9 @@ function Index() {
       }
 
       if (!content.trim()) {
-        setError("No readable text was found in this file (scanned PDFs are not supported).");
+        setError(
+          "No readable text was found in this file (scanned image PDFs are not supported)."
+        );
         return;
       }
 
@@ -345,11 +360,10 @@ function Index() {
       setResult(null);
       setRewrite("");
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? `Could not read file: ${err.message}`
-          : "This file couldn't be read. Please try another file."
-      );
+      const reason = err instanceof Error ? err.message : "unknown error";
+      setError(`This file couldn't be read (${reason}). Please try another file.`);
+    } finally {
+      setUploading(false);
     }
   }
 
@@ -627,12 +641,17 @@ function Index() {
                     variant="pill"
                     className="upload-button"
                     type="button"
+                    disabled={uploading}
                     onClick={() => fileInput.current?.click()}
                     title="Upload File (.txt, .md, .docx, or .pdf)"
                     aria-label="Upload File"
                     style={{ width: "31px", padding: 0, justifyContent: "center" }}
                   >
-                    <Paperclip />
+                    {uploading ? (
+                      <LoaderCircle className="loading-icon" />
+                    ) : (
+                      <Paperclip />
+                    )}
                   </Button>
                 </div>
                 <input
@@ -653,7 +672,7 @@ function Index() {
                 variant="tool"
                 aria-label={tool === "detect" ? "Analyze text" : "Humanize text"}
                 title={tool === "detect" ? "Analyze text" : "Humanize text"}
-                disabled={busy}
+                disabled={busy || uploading}
                 onClick={() => void runTool()}
               >
                 {busy ? (
