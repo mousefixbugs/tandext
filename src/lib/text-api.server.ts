@@ -448,6 +448,9 @@ interface StylometricStats {
   patternLoad: number;
   flaggedRatio: number;
   rhythmRuns: number;
+  abstractRate: number;
+  avgWordLen: number;
+  passiveRate: number;
   sentenceAnalyses: SentenceAnalysis[];
   patternCounts: Record<string, number>;
 }
@@ -483,6 +486,12 @@ function computeStylometricProfile(text: string): StylometricStats {
   const openers = analyses.map(s => (s.text.match(/^[a-zA-Z]+/)?.[0] ?? "").toLowerCase()).filter(Boolean);
   const openerDiversity = openers.length > 0 ? new Set(openers).size / openers.length : 1;
   const tricolonCount = patternCounts["tricolon"] ?? 0;
+  const wordList = words.map(w => w.replace(/^['’-]+|['’-]+$/g, "")).filter(Boolean);
+  const abstractNouns = wordList.filter(w => w.length > 6 && /(?:tion|sion|ment|ness|ity|ance|ence)s?$/i.test(w)).length;
+  const abstractRate = (abstractNouns / wordCount) * 100;
+  const avgWordLen = wordList.length > 0 ? wordList.reduce((a, w) => a + w.length, 0) / wordList.length : 0;
+  const passiveCount = analyses.filter(a => /\b(?:is|are|was|were|been|being|be)\s+(?:\w+ly\s+)?\w+(?:ed|en)\b/i.test(a.text)).length;
+  const passiveRate = sentenceCount > 0 ? passiveCount / sentenceCount : 0;
   const flaggedRatio = sentenceCount > 0 ? analyses.filter(a => a.ai >= FLAG_THRESHOLD).length / sentenceCount : 0;
 
   let score = 50;
@@ -517,6 +526,16 @@ function computeStylometricProfile(text: string): StylometricStats {
   if (openerDiversity < 0.65 && sentenceCount >= 4) score += 10;
   else if (openerDiversity >= 0.88 && sentenceCount >= 4) score -= 6;
 
+  // 7. Texture: abstract-noun density, long words, passive voice (typical of machine prose)
+  if (wordCount >= 40) {
+    if (abstractRate >= 10) score += 8;
+    else if (abstractRate >= 7) score += 4;
+    else if (abstractRate <= 4) score -= 4;
+    if (avgWordLen >= 5.4) score += 6;
+    else if (avgWordLen <= 4.4) score -= 6;
+    if (passiveRate >= 0.35) score += 5;
+  }
+
   // Short texts: pull toward the middle, there isn't enough evidence
   if (wordCount < 25) score = 50 + (score - 50) * 0.7;
 
@@ -533,6 +552,9 @@ function computeStylometricProfile(text: string): StylometricStats {
     patternLoad,
     flaggedRatio: Number(flaggedRatio.toFixed(2)),
     rhythmRuns,
+    abstractRate: Number(abstractRate.toFixed(1)),
+    avgWordLen: Number(avgWordLen.toFixed(2)),
+    passiveRate: Number(passiveRate.toFixed(2)),
     sentenceAnalyses: analyses,
     patternCounts,
   };
@@ -968,6 +990,18 @@ function buildHumanizePrompt(tone: Tone, targetWords: number, inputProfile: Styl
   ].filter(Boolean).join("\n");
 }
 
+const RESTRUCTURE_ANGLES = [
+  "Open with the most concrete detail from the text instead of the general claim, and reorder ideas where the logic allows.",
+  "Treat each paragraph like a quick spoken explanation: lead with a short remark, then the detail, and let one idea run long and messy where natural.",
+  "Combine or reorder sentences so the order differs clearly from the original. Open sentences with different kinds of words (a name, a number, a verb, a short remark).",
+];
+
+function buildRestructurePrompt(tone: Tone, targetWords: number, inputProfile: StylometricStats, attempt: number): string {
+  return buildHumanizePrompt(tone, targetWords, inputProfile) +
+    "\nSECOND ATTEMPT: an earlier rewrite still scored as AI-written. Take a clearly different approach this time. " +
+    RESTRUCTURE_ANGLES[attempt % RESTRUCTURE_ANGLES.length];
+}
+
 function buildTargetedPrompt(tone: Tone, targetWords: number, ev: DraftEval, judge?: JudgeResult | null): string {
   const minWords = Math.max(8, Math.round(targetWords * 0.92));
   const maxWords = Math.max(15, Math.round(targetWords * 1.15));
@@ -987,6 +1021,9 @@ function buildTargetedPrompt(tone: Tone, targetWords: number, ev: DraftEval, jud
   const globalFixes: string[] = [];
   if (ev.stats.cv < 0.42) globalFixes.push("Overall rhythm is still too even (CV " + ev.stats.cv + "): make some sentences very short and others long.");
   if (tone !== "Academic" && ev.stats.contractionRate < 1.2) globalFixes.push("Add natural contractions where it sounds spoken.");
+  if (ev.stats.abstractRate >= 7) globalFixes.push("Too many abstract nouns ending in -tion/-ment/-ity (" + ev.stats.abstractRate + "% of words). Use verbs and concrete nouns instead.");
+  if (ev.stats.avgWordLen >= 5.2) globalFixes.push("Words are too long on average (" + ev.stats.avgWordLen + " letters). Use shorter, simpler words.");
+  if (ev.stats.passiveRate >= 0.3) globalFixes.push("Too much passive voice. Name who does what.");
   if (ev.words < targetWords * 0.9) globalFixes.push("The draft is too short; restore detail from the original without adding new facts.");
 
   return [
@@ -1111,26 +1148,32 @@ async function generateText(
   userText: string,
   temperature = 0.98,
   seed?: number,
-  maxTokens = 2600
+  maxTokens = 2600,
+  geminiFirst = false
 ): Promise<{ text?: string; errors: string[] }> {
   const errors: string[] = [];
 
-  if (groqKey) {
+  const tryGroq = async (): Promise<string | undefined> => {
+    if (!groqKey) return undefined;
     const gr = await callGroq(groqKey, systemPrompt, userText, temperature, seed, maxTokens);
-    if (gr.text) return { text: gr.text, errors };
     if (gr.error) errors.push(gr.error);
+    return gr.text;
+  };
+  const tryGemini = async (): Promise<string | undefined> => {
+    if (!geminiKey) return undefined;
+    for (const model of ["gemini-3-flash-preview", "gemini-3.1-flash-lite-preview"]) {
+      const g = await callGemini(model, geminiKey, systemPrompt, userText, temperature, seed, maxTokens);
+      if (g.text) return g.text;
+      if (g.error) errors.push(g.error);
+    }
+    return undefined;
+  };
+
+  const order = geminiFirst ? [tryGemini, tryGroq] : [tryGroq, tryGemini];
+  for (const attempt of order) {
+    const text = await attempt();
+    if (text) return { text, errors };
   }
-
-  if (geminiKey) {
-    const g3 = await callGemini("gemini-3-flash-preview", geminiKey, systemPrompt, userText, temperature, seed, maxTokens);
-    if (g3.text) return { text: g3.text, errors };
-    if (g3.error) errors.push(g3.error);
-
-    const gLite = await callGemini("gemini-3.1-flash-lite-preview", geminiKey, systemPrompt, userText, temperature, seed, maxTokens);
-    if (gLite.text) return { text: gLite.text, errors };
-    if (gLite.error) errors.push(gLite.error);
-  }
-
   return { errors };
 }
 
@@ -1205,25 +1248,36 @@ async function humanize(request: Request, key: string | undefined): Promise<Resp
   let best = pickBest(drafts);
   let passes = 1;
 
-  // Pass 2+: rewrite what the pattern engine AND the detector judge still flag, re-score, keep only improvements
+  const trace: Array<{ stage: string; local: number; detector: number | null; flagged: number; valid: boolean }> = [];
+  const record = (stage: string, ev: DraftEval) =>
+    trace.push({ stage, local: ev.stats.aiScore, detector: ev.blended ?? null, flagged: ev.flagged.length, valid: ev.valid });
+  drafts.forEach((d, i) => record("rewrite-" + (i + 1), d));
+
+  // Pass 2+: rewrite what the pattern engine AND the detector judge still flag; if a pass doesn't help, change strategy
+  let stuck = 0;
+  let stopReason = "max-passes";
   for (let n = 0; n < MAX_TARGETED_PASSES; n++) {
     const score = best.blended ?? best.stats.aiScore;
-    const clean = score <= TARGET_SCORE && best.flagged.length === 0 && best.valid;
-    if (clean || timeLeft() < 12000) break;
+    if (score <= TARGET_SCORE && best.flagged.length === 0 && best.valid) { stopReason = "target-reached"; break; }
+    if (timeLeft() < 12000) { stopReason = "time-budget"; break; }
 
-    const res = await generateText(
-      groqKey, geminiKey, buildTargetedPrompt(tone, inputWords, best, best.judge), best.text, 0.9, undefined, maxTokens
-    );
+    const restructure = stuck >= 1;
+    const res = restructure
+      ? await generateText(groqKey, geminiKey, buildRestructurePrompt(tone, inputWords, inputProfile, n), input, 1.1, undefined, maxTokens, n % 2 === 0)
+      : await generateText(groqKey, geminiKey, buildTargetedPrompt(tone, inputWords, best, best.judge), best.text, 0.9, undefined, maxTokens, n % 2 === 1);
     passes++;
-    if (!res.text) break;
+    if (!res.text) { stopReason = "model-unavailable"; break; }
 
     const candidate = evaluateDraft(polishDeterministic(res.text, tone), input, inputWords);
     await scoreDraft(candidate);
+    record(restructure ? "restructure" : "targeted", candidate);
+
     const candScore = candidate.blended ?? candidate.rank;
     const bestScore = best.blended ?? best.rank;
-    if ((candidate.valid && !best.valid) || (candidate.valid === best.valid && candScore + candidate.flagged.length < bestScore + best.flagged.length)) {
-      best = candidate;
-    }
+    const improved =
+      (candidate.valid && !best.valid) ||
+      (candidate.valid === best.valid && candScore + candidate.flagged.length < bestScore + best.flagged.length);
+    if (improved) { best = candidate; stuck = 0; } else { stuck++; }
   }
 
   // Safety net: if no draft kept the facts and length, fall back to the rule-based cleanup of the original
@@ -1240,6 +1294,8 @@ async function humanize(request: Request, key: string | undefined): Promise<Resp
     aiAfterDetector: finalEval.blended ?? null,
     passes,
     remainingFlags: finalEval.flagged.length,
+    stopReason,
+    trace,
     patternsFound: patternSummary(inputProfile.patternCounts),
   });
 }
@@ -1409,4 +1465,4 @@ async function detect(request: Request, _token: string | undefined): Promise<Res
 }
 
 // Exposed for tests only
-export const __internals = { computeStylometricProfile, polishDeterministic, analyzeSentences, evaluateDraft, buildHumanizePrompt, buildTargetedPrompt, enforceBurstiness, humanizeHandler: handleHumanize };
+export const __internals = { computeStylometricProfile, polishDeterministic, analyzeSentences, evaluateDraft, buildHumanizePrompt, buildTargetedPrompt, buildRestructurePrompt, enforceBurstiness, humanizeHandler: handleHumanize };
