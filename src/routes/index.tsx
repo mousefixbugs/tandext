@@ -1,5 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
+import mammoth from "mammoth";
+import * as pdfjsLib from "pdfjs-dist";
+import pdfWorker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import {
   ArrowRight,
   BookOpen,
@@ -42,6 +45,25 @@ import {
   type Detection,
   type Tone,
 } from "@/lib/text-tools";
+
+pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorker;
+
+async function extractPdfText(file: File): Promise<string> {
+  const buffer = await file.arrayBuffer();
+  const pdf = await pdfjsLib.getDocument({ data: buffer }).promise;
+  const pages: string[] = [];
+
+  for (let i = 1; i <= pdf.numPages; i++) {
+    const page = await pdf.getPage(i);
+    const content = await page.getTextContent();
+    const pageText = content.items
+      .map((item) => ("str" in item ? item.str : ""))
+      .join(" ");
+    pages.push(pageText);
+  }
+
+  return pages.join("\n\n");
+}
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -122,7 +144,7 @@ const features = [
     title: "Fast & Easy",
     text: "Get results in seconds.",
     detail:
-      "Paste up to 5,000 characters or upload a .txt / .md file and transform your draft in one click.",
+      "Paste up to 5,000 characters or upload a .txt, .md, .docx, or .pdf file and transform your draft in one click.",
   },
   {
     icon: LockKeyhole,
@@ -140,7 +162,7 @@ const faqs = [
   },
   {
     q: "What file formats can I upload?",
-    a: "You can upload plain text (.txt) and Markdown (.md) files up to 1 MB (trimmed automatically to the 5,000-character workspace limit).",
+    a: "You can upload plain text (.txt), Markdown (.md), Word (.docx), and PDF (.pdf) files up to 5 MB (trimmed automatically to the 5,000-character workspace limit).",
   },
   {
     q: "Which Humanizer tone should I choose?",
@@ -284,16 +306,31 @@ function Index() {
 
   async function uploadFile(file: File | undefined) {
     if (!file) return;
-    if (!/\.(txt|md)$/i.test(file.name)) {
-      setError("Please choose a .txt or .md file.");
+    if (!/\.(txt|md|docx|pdf)$/i.test(file.name)) {
+      setError("Please choose a .txt, .md, .docx, or .pdf file.");
       return;
     }
-    if (file.size > 1024 * 1024) {
-      setError("Please choose a text file smaller than 1 MB.");
+    if (file.size > 5 * 1024 * 1024) {
+      setError("Please choose a file smaller than 5 MB.");
       return;
     }
     try {
-      const content = await file.text();
+      let content = "";
+      if (/\.docx$/i.test(file.name)) {
+        const buffer = await file.arrayBuffer();
+        const { value } = await mammoth.extractRawText({ arrayBuffer: buffer });
+        content = value;
+      } else if (/\.pdf$/i.test(file.name)) {
+        content = await extractPdfText(file);
+      } else {
+        content = await file.text();
+      }
+
+      if (!content.trim()) {
+        setError("No readable text was found in this file.");
+        return;
+      }
+
       setText(limitText(content));
       setError(
         content.length > MAX_CHARACTERS
@@ -582,7 +619,7 @@ function Index() {
                     className="upload-button"
                     type="button"
                     onClick={() => fileInput.current?.click()}
-                    title="Upload File (.txt or .md)"
+                    title="Upload File (.txt, .md, .docx, or .pdf)"
                     aria-label="Upload File"
                     style={{ width: "31px", padding: 0, justifyContent: "center" }}
                   >
@@ -593,7 +630,7 @@ function Index() {
                   hidden
                   type="file"
                   ref={fileInput}
-                  accept=".txt,.md,text/plain,text/markdown"
+                  accept=".txt,.md,.docx,.pdf,text/plain,text/markdown,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                   onChange={(e) => {
                     void uploadFile(e.target.files?.[0]);
                     e.target.value = "";
